@@ -93,7 +93,7 @@ let hasDefault = DEFAULT_SUPABASE_URL.startsWith('https://') && DEFAULT_SUPABASE
 let config = (savedConfig?.url && savedConfig?.key) ? savedConfig : (hasDefault ? {url:DEFAULT_SUPABASE_URL.trim(), key:DEFAULT_SUPABASE_KEY.trim()} : null);
 
 const STORE='vogelboek-entries', META='vogelboek-meta', BANNER='vogelboek-banner-tot';
-let lastSyncError='', hasVideoCol=true, syncing=false, localUrls={}, photoCache={};
+let recovery=false, showForgot=false, lastSyncError='', hasVideoCol=true, syncing=false, localUrls={}, photoCache={};
 function saveLocal(){try{localStorage.setItem(STORE,JSON.stringify(entries))}catch(e){notify('Opslaan op dit apparaat mislukt: '+e.message,'error')}}
 const getMeta=()=>{try{return JSON.parse(localStorage.getItem(META)||'{}')}catch{return {}}};
 const setMeta=m=>{try{localStorage.setItem(META,JSON.stringify({...getMeta(),...m}))}catch{}};
@@ -159,12 +159,13 @@ async function initCloud(){
     loadLocalPhotos();
     if(!config?.url||!config?.key)return;
     try{
+        if(/type=recovery/.test(location.hash))recovery=true;
         const {createClient}=await import('https://esm.sh/@supabase/supabase-js@2');
         supabase=createClient(config.url,config.key);
         const {data:{session:s}}=await supabase.auth.getSession();
         session=s;
-        if(location.hash.includes('access_token=')){history.replaceState(null,'','#dashboard');page='dashboard'}
-        supabase.auth.onAuthStateChange((_ev,s2)=>{const was=session?.user?.id;session=s2;if(s2&&s2.user.id!==was)setTimeout(()=>fetchCloud(),0);render()});
+        if(location.hash.includes('access_token=')){history.replaceState(null,'','#'+(recovery?'instellingen':'dashboard'));page=recovery?'instellingen':'dashboard'}
+        supabase.auth.onAuthStateChange((_ev,s2)=>{if(_ev==='PASSWORD_RECOVERY'){recovery=true;page='instellingen'}const was=session?.user?.id;session=s2;if(s2&&s2.user.id!==was)setTimeout(()=>fetchCloud(),0);render()});
         if(session)await fetchCloud();
     }catch(e){message='Online opslag is nu niet bereikbaar; je gegevens blijven op dit apparaat. ('+e.message+')';msgType='error'}
     render();
@@ -175,23 +176,37 @@ async function fetchCloud(){
     const uid=session.user.id;
     try{
         const cols='species_id,seen_date,location,photo_path,is_proof_photo,created_at';
-        let res=await supabase.from('observations').select(cols+',video_url');
-        if(res.error&&/video_url/.test(res.error.message||'')){hasVideoCol=false;res=await supabase.from('observations').select(cols)}
+        const q=c=>supabase.from('observations').select(c).eq('user_id',uid);
+        let res=await q(cols+',video_url');
+        if(res.error&&/video_url/.test(res.error.message||'')){hasVideoCol=false;res=await q(cols)}
         if(res.error)throw res.error;
         const meta=getMeta();
         if(meta.owner&&meta.owner!==uid){entries={};photoCache={};localUrls={};await clearLocalPhotos()}
-        const cloudMap={};
-        for(const d of res.data)cloudMap[d.species_id]={seen:true,date:d.seen_date||'',location:d.location||'',photoPath:d.photo_path||'',proofPhoto:!!d.is_proof_photo,videoUrl:d.video_url||'',sync:true};
+        const cloudMap={},heal=[];
+        for(const d of res.data){
+            let pp=d.photo_path||'';
+            if(pp&&!pp.startsWith(uid+'/')){pp='';heal.push(d.species_id)}   // verwijst naar de map van iemand anders: nooit gebruiken
+            cloudMap[d.species_id]={seen:true,date:d.seen_date||'',location:d.location||'',photoPath:pp,proofPhoto:!!d.is_proof_photo,videoUrl:d.video_url||'',own:uid,sync:true};
+        }
         const merged={...cloudMap};
         for(const [id,e] of Object.entries(entries)){
+            // Alleen wat bij dit account hoort, of wat anoniem op dit apparaat is ingevoerd, blijft. Al het andere (oude of andermans gegevens) wordt verwijderd.
+            const mine=e.own===uid||(e.own==='anon'&&e.sync!==true);
+            if(!mine){
+                if(localUrls[id]){URL.revokeObjectURL(localUrls[id]);delete localUrls[id]}
+                delete photoCache[id];
+                await photoDel(id).catch(()=>{});
+                continue;
+            }
             if(e.sync===true){if(merged[id]&&e.localPhoto)merged[id].localPhoto=true;continue}
-            merged[id]={...(cloudMap[id]||{}),...e,sync:false};
+            merged[id]={...(cloudMap[id]||{}),...e,own:uid,sync:false};
         }
         entries=merged;cloud=true;
         setMeta({owner:uid});saveLocal();
         for(const k of Object.keys(photoCache))if(!localUrls[k])delete photoCache[k];
         await loadLocalPhotos();
         render();
+        for(const id of heal)supabase.from('observations').update({photo_path:null}).eq('user_id',uid).eq('species_id',id).then(()=>{},()=>{});
         await syncPending();
     }catch(e){notify('Online ophalen mislukt: '+e.message+'. Je gegevens blijven op dit apparaat.','error')}
 }
@@ -200,6 +215,7 @@ async function pushOne(id,retry=true){
     const e=entries[id];if(!e||!session||!supabase)return;
     const uid=session.user.id;
     let path=e.photoPath||null,oldPath=null,blob=null;
+    if(path&&!path.startsWith(uid+'/'))path=null;
     if(e.pendingPhoto&&e.localPhoto)blob=await photoGet(id);
     else if(e.photo&&!path)blob=await (await fetch(e.photo)).blob();
     if(blob){
@@ -243,7 +259,7 @@ async function persist(id,obj,file){
         await photoPut(id,blob);setLocalUrl(id,blob);
         o.localPhoto=true;o.pendingPhoto=true;
     }
-    o.sync=false;entries[id]=o;saveLocal();
+    o.own=session?session.user.id:'anon';o.sync=false;entries[id]=o;saveLocal();
     lastSyncError='';
     if(session&&supabase){try{await pushOne(id)}catch(e){lastSyncError=e.message}}
 }
@@ -290,7 +306,7 @@ async function doLogout(){
     const t='Uitloggen? Je gegevens blijven in je account staan; de kopie op dit apparaat wordt gewist.'+(unsynced?' Let op: '+unsynced+' waarneming(en) zijn nog niet online opgeslagen en gaan dan verloren.':'');
     if(!confirm(t))return;
     try{await supabase.auth.signOut()}catch{}
-    session=null;cloud=false;entries={};photoCache={};
+    session=null;cloud=false;recovery=false;entries={};photoCache={};
     for(const k of Object.keys(localUrls)){URL.revokeObjectURL(localUrls[k]);delete localUrls[k]}
     await clearLocalPhotos();setMeta({owner:null});saveLocal();render();
 }
@@ -457,14 +473,21 @@ function activateStatBars(){
 
 function settings(){
     const unsynced=Object.values(entries).filter(e=>e.sync!==true).length;
-    const acct=session
-      ? `<p>Ingelogd als <b>${esc(session.user.email)}</b>. Je waarnemingen en foto's worden op dit apparaat én in je account bewaard.</p>${unsynced?`<p class="sectionlead">${unsynced} waarneming(en) wachten nog op online opslag.</p><button class="button" id="syncnow">Nu synchroniseren</button> `:'<p class="sectionlead">Alles is online opgeslagen.</p>'}<button class="button alt" id="logout">Uitloggen</button>`
-      : (!config
-        ? `<p class="sectionlead">Online accounts zijn niet beschikbaar. Je voortgang staat alleen in deze browser.</p>`
-        : `<p class="sectionlead">Je voortgang staat nu alleen in deze browser. Maak een gratis account aan om hem veilig online op te slaan en op meerdere apparaten te gebruiken. Wat je al hebt afgevinkt, wordt meegenomen.</p>
-<form id="signupform"><label class="formfield">E-mailadres<input type="email" class="input" name="email" required></label><label class="formfield">Wachtwoord <small>minimaal 8 tekens</small><input type="password" class="input" name="password" minlength="8" required></label><button class="button" type="submit">Account aanmaken</button></form>
+    let acct;
+    if(session&&recovery){
+        acct=`<p class="sectionlead">Kies een nieuw wachtwoord voor <b>${esc(session.user.email)}</b>.</p><form id="newpassform"><label class="formfield">Nieuw wachtwoord <small>minimaal 8 tekens</small><input type="password" class="input" name="password" minlength="8" required autocomplete="new-password"></label><label class="formfield">Herhaal nieuw wachtwoord<input type="password" class="input" name="password2" minlength="8" required autocomplete="new-password"></label><button class="button" type="submit">Wachtwoord opslaan</button></form>`;
+    }else if(session){
+        acct=`<p>Ingelogd als <b>${esc(session.user.email)}</b>. Je waarnemingen en foto's worden op dit apparaat én in je account bewaard.</p>${unsynced?`<p class="sectionlead">${unsynced} waarneming(en) wachten nog op online opslag.</p><button class="button" id="syncnow">Nu synchroniseren</button> `:'<p class="sectionlead">Alles is online opgeslagen.</p>'}<button class="button alt" id="logout">Uitloggen</button>`;
+    }else if(!config){
+        acct=`<p class="sectionlead">Online accounts zijn niet beschikbaar. Je voortgang staat alleen in deze browser.</p>`;
+    }else if(showForgot){
+        acct=`<p class="sectionlead">Vul je e-mailadres in. Je krijgt een e-mail met een link om een nieuw wachtwoord te kiezen.</p><form id="forgotform"><label class="formfield">E-mailadres<input type="email" class="input" name="email" required></label><button class="button" type="submit">Stuur herstelmail</button> <button class="button alt" type="button" id="forgotcancel">Annuleren</button></form>`;
+    }else{
+        acct=`<p class="sectionlead">Je voortgang staat nu alleen in deze browser. Maak een gratis account aan om hem veilig online op te slaan en op meerdere apparaten te gebruiken. Wat je al hebt afgevinkt, wordt meegenomen.</p>
+<form id="signupform"><label class="formfield">E-mailadres<input type="email" class="input" name="email" required></label><label class="formfield">Wachtwoord <small>minimaal 8 tekens</small><input type="password" class="input" name="password" minlength="8" required autocomplete="new-password"></label><button class="button" type="submit">Account aanmaken</button></form>
 <h3 style="margin:24px 0 6px">Al een account?</h3>
-<form id="loginform"><label class="formfield">E-mailadres<input type="email" class="input" name="email" required></label><label class="formfield">Wachtwoord<input type="password" class="input" name="password" minlength="6" required></label><button class="button alt" value="login" name="action">Inloggen</button></form>`);
+<form id="loginform"><label class="formfield">E-mailadres<input type="email" class="input" name="email" required></label><label class="formfield">Wachtwoord<input type="password" class="input" name="password" minlength="6" required autocomplete="current-password"></label><button class="button alt" value="login" name="action">Inloggen</button> <button class="link" type="button" id="forgot">Wachtwoord vergeten?</button></form>`;
+    }
     return `${header('Instellingen','Account en back-up van je vogelboek.')}
 <div class="layout"><section class="panel"><h2>${session?'Mijn account':'Account'}</h2>${acct}</section>
 <section class="panel"><h2>Back-up van je gegevens</h2><p class="sectionlead">Download de waarnemingen als JSON-bestand.</p><button class="button alt" id="export">Download JSON-back-up</button><p class="muted" id="storageinfo" style="margin-top:14px;font-size:13px"></p></section></div>`}
@@ -544,5 +567,32 @@ document.addEventListener('submit',async ev=>{
         const r=await supabase.auth.signUp({email:f.elements.email.value,password:f.elements.password.value,options:{emailRedirectTo:location.origin+location.pathname}});
         if(r.error)throw r.error;
         notify(r.data.session?'Account aangemaakt. Je voortgang wordt nu ook online opgeslagen.':'Account aangemaakt. Bevestig je e-mailadres via de mail die je krijgt en log daarna in.','success');
+    }catch(e){notify(e.message,'error')}
+});
+
+document.addEventListener('click',ev=>{
+    const t=ev.target.closest('#forgot,#forgotcancel');if(!t)return;
+    showForgot=t.id==='forgot';render();
+});
+document.addEventListener('submit',async ev=>{
+    const id=ev.target.id;
+    if(id!=='forgotform'&&id!=='newpassform')return;
+    ev.preventDefault();
+    if(!supabase){notify('Online verbinding is nu niet beschikbaar.','error');return}
+    const f=ev.target;
+    try{
+        if(id==='forgotform'){
+            const r=await supabase.auth.resetPasswordForEmail(f.elements.email.value.trim(),{redirectTo:location.origin+location.pathname});
+            if(r.error)throw r.error;
+            showForgot=false;
+            notify('Als dit e-mailadres bij een account hoort, is er een e-mail met een herstellink verstuurd. Kijk ook in je spam.','success');
+        }else{
+            const p=f.elements.password.value;
+            if(p!==f.elements.password2.value)throw Error('De twee wachtwoorden zijn niet hetzelfde.');
+            const r=await supabase.auth.updateUser({password:p});
+            if(r.error)throw r.error;
+            recovery=false;
+            notify('Je wachtwoord is gewijzigd. Je bent ingelogd.','success');
+        }
     }catch(e){notify(e.message,'error')}
 });
