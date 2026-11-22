@@ -85,83 +85,225 @@ function celebrateSeen(id){
 
 let page=getHashPage(),term='',group='Alle groepen',rarity='Alle zeldzaamheden',filter='alle',sortBy='standaard',modal=null, busy=false, message='',msgType='notice';
 let species=seed.map((s,idx)=>({...s, idx, rarity:getRarity(s)}));
-let entries=JSON.parse(localStorage.getItem('vogelboek-entries')||'{}');
-let supabase=null,session=null,cloud=false,canEdit=false;
+let entries=(()=>{try{return JSON.parse(localStorage.getItem('vogelboek-entries')||'{}')}catch{return {}}})();
+let supabase=null,session=null,cloud=false,canEdit=true;
 
 let savedConfig=JSON.parse(localStorage.getItem('vogelboek-config')||'null');
 let hasDefault = DEFAULT_SUPABASE_URL.startsWith('https://') && DEFAULT_SUPABASE_KEY.length > 10;
 let config = (savedConfig?.url && savedConfig?.key) ? savedConfig : (hasDefault ? {url:DEFAULT_SUPABASE_URL.trim(), key:DEFAULT_SUPABASE_KEY.trim()} : null);
 
-const STORE='vogelboek-entries';
-function saveLocal(){localStorage.setItem(STORE,JSON.stringify(entries))}
+const STORE='vogelboek-entries', META='vogelboek-meta', BANNER='vogelboek-banner-tot';
+let lastSyncError='', hasVideoCol=true, syncing=false, localUrls={}, photoCache={};
+function saveLocal(){try{localStorage.setItem(STORE,JSON.stringify(entries))}catch(e){notify('Opslaan op dit apparaat mislukt: '+e.message,'error')}}
+const getMeta=()=>{try{return JSON.parse(localStorage.getItem(META)||'{}')}catch{return {}}};
+const setMeta=m=>{try{localStorage.setItem(META,JSON.stringify({...getMeta(),...m}))}catch{}};
 function notify(t,typ='notice'){message=t;msgType=typ;render()}
+const hasPh=e=>!!(e&&(e.photo||e.photoPath||e.localPhoto));
 
+// ---- Lokale fotoopslag (IndexedDB): groot genoeg voor honderden verkleinde foto's ----
+const idb=()=>new Promise((res,rej)=>{const r=indexedDB.open('vogelboek',1);r.onupgradeneeded=()=>r.result.createObjectStore('photos');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
+async function idbOp(mode,fn){const db=await idb();return new Promise((res,rej)=>{const tx=db.transaction('photos',mode);const rq=fn(tx.objectStore('photos'));tx.oncomplete=()=>res(rq&&rq.result);tx.onerror=()=>rej(tx.error);tx.onabort=()=>rej(tx.error)})}
+const photoPut=(id,blob)=>idbOp('readwrite',s=>s.put(blob,id));
+const photoGet=id=>idbOp('readonly',s=>s.get(id));
+const photoDel=id=>idbOp('readwrite',s=>s.delete(id));
+const clearLocalPhotos=()=>idbOp('readwrite',s=>s.clear()).catch(()=>{});
+function setLocalUrl(id,blob){if(localUrls[id])URL.revokeObjectURL(localUrls[id]);localUrls[id]=URL.createObjectURL(blob);photoCache[id]=localUrls[id]}
+async function loadLocalPhotos(){
+    let any=false;
+    for(const [id,e] of Object.entries(entries)){if(e.localPhoto&&!localUrls[id]){try{const b=await photoGet(id);if(b){setLocalUrl(id,b);any=true}}catch{}}}
+    if(any)render();
+}
+
+// ---- Foto verkleinen vóór opslaan (scheelt veel ruimte) ----
+async function compressImage(file,max=1600,q=0.8){
+    let bmp;
+    try{bmp=await createImageBitmap(file,{imageOrientation:'from-image'})}
+    catch{bmp=await new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=()=>rej(Error('Deze foto kan niet worden gelezen. Probeer een jpg of png.'));i.src=URL.createObjectURL(file)})}
+    const w=bmp.width||bmp.naturalWidth,h=bmp.height||bmp.naturalHeight,r=Math.min(1,max/Math.max(w,h));
+    const c=document.createElement('canvas');c.width=Math.max(1,Math.round(w*r));c.height=Math.max(1,Math.round(h*r));
+    const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(bmp,0,0,c.width,c.height);
+    const blob=await new Promise(res=>c.toBlob(res,'image/jpeg',q));
+    if(!blob)throw Error('Foto verkleinen mislukt.');
+    return blob;
+}
+
+// ---- Video: alleen een link naar een bestand in je eigen GitHub; er wordt niets geüpload naar dit vogelboek ----
+function normVideoUrl(raw){
+    raw=String(raw||'').trim();if(!raw)return '';
+    let u;try{u=new URL(raw)}catch{throw Error('Het filmpje-adres is geen geldige link.')}
+    if(u.protocol!=='https:')throw Error('Gebruik een https-link naar je filmpje.');
+    const h=u.hostname.toLowerCase();
+    if(h==='github.com'){
+        const m=u.pathname.match(/^\/([^/]+)\/([^/]+)\/(?:blob|raw)\/(.+)$/);
+        if(!m)throw Error('Gebruik de link naar het videobestand in je GitHub-repository.');
+        u=new URL('https://raw.githubusercontent.com/'+m[1]+'/'+m[2]+'/'+m[3]);
+    }else if(!(h==='raw.githubusercontent.com'||h==='media.githubusercontent.com'||h.endsWith('.github.io'))){
+        throw Error('Alleen links naar je eigen GitHub worden ondersteund (github.com, raw.githubusercontent.com of github.io).');
+    }
+    if(!/\.(mp4|webm|mov|m4v)$/i.test(u.pathname))throw Error('De link moet naar een videobestand wijzen (.mp4, .webm of .mov).');
+    return u.href;
+}
+function videoHtml(e){
+    if(!e||!e.videoUrl)return '';
+    const u=esc(e.videoUrl);
+    return `<video controls preload="metadata" playsinline src="${u}" style="display:block;width:100%;height:auto;max-height:380px;margin-top:10px;border-radius:12px;background:#000"></video><small class="muted">Speelt het filmpje niet af? <a href="${u}" target="_blank" rel="noopener">Open de link</a></small>`;
+}
+function videoHelp(){
+    return `<details style="margin:-2px 0 14px"><summary class="muted" style="cursor:pointer">Hoe voeg ik een filmpje toe?</summary><ol class="muted" style="padding-left:18px;font-size:13px;line-height:1.5"><li>Maak een gratis GitHub-account en een repository (bijv. “vogelfilmpjes”). Zet onder <i>Settings → Pages</i> GitHub Pages aan.</li><li>Upload je filmpje (.mp4) in die repository. In de browser kan dat tot 25 MB per bestand; groter kan via Git, tot 100 MB.</li><li>Plak hierboven de link naar het bestand, bij voorkeur de Pages-link (https://jouwnaam.github.io/vogelfilmpjes/filmpje.mp4).</li></ol><p class="muted" style="font-size:12px">Bij een gratis GitHub-account is de repository openbaar: iedereen met de link kan het filmpje zien. Het filmpje telt niet mee in de opslag van dit vogelboek.</p></details>`;
+}
+
+// ---- Cloud (Supabase): optioneel, bovenop de lokale opslag ----
+const bucket=()=>supabase.storage.from('bird-photos');
 async function initCloud(){
     render();
-    if(!config?.url||!config?.key){ canEdit=true; return; }
+    loadLocalPhotos();
+    if(!config?.url||!config?.key)return;
     try{
         const {createClient}=await import('https://esm.sh/@supabase/supabase-js@2');
         supabase=createClient(config.url,config.key);
         const {data:{session:s}}=await supabase.auth.getSession();
-        session=s; canEdit=!!s;
-        await fetchCloud();
-        if(location.hash.includes('access_token=')){ history.replaceState(null,'','#dashboard'); page='dashboard'; }
-        supabase.auth.onAuthStateChange((_event,s)=>{ session=s; canEdit=!!s; setTimeout(()=>fetchCloud(),0); });
-    }catch(e){ message='Cloudverbinding mislukt: '+e.message; msgType='error'; }
+        session=s;
+        if(location.hash.includes('access_token=')){history.replaceState(null,'','#dashboard');page='dashboard'}
+        supabase.auth.onAuthStateChange((_ev,s2)=>{const was=session?.user?.id;session=s2;if(s2&&s2.user.id!==was)setTimeout(()=>fetchCloud(),0);render()});
+        if(session)await fetchCloud();
+    }catch(e){message='Online opslag is nu niet bereikbaar; je gegevens blijven op dit apparaat. ('+e.message+')';msgType='error'}
     render();
 }
 
 async function fetchCloud(){
-    if(!supabase)return;
+    if(!supabase||!session)return;
+    const uid=session.user.id;
     try{
-        const {data,error}=await supabase.from('observations').select('species_id,seen_date,location,photo_path,is_proof_photo,created_at');
-        if(error)throw error;
-        entries={};
-        for(const d of data)entries[d.species_id]={seen:true,date:d.seen_date||'',location:d.location||'',photoPath:d.photo_path||'',proofPhoto:!!d.is_proof_photo};
-        cloud=true; photoCache={};
+        const cols='species_id,seen_date,location,photo_path,is_proof_photo,created_at';
+        let res=await supabase.from('observations').select(cols+',video_url');
+        if(res.error&&/video_url/.test(res.error.message||'')){hasVideoCol=false;res=await supabase.from('observations').select(cols)}
+        if(res.error)throw res.error;
+        const meta=getMeta();
+        if(meta.owner&&meta.owner!==uid){entries={};photoCache={};localUrls={};await clearLocalPhotos()}
+        const cloudMap={};
+        for(const d of res.data)cloudMap[d.species_id]={seen:true,date:d.seen_date||'',location:d.location||'',photoPath:d.photo_path||'',proofPhoto:!!d.is_proof_photo,videoUrl:d.video_url||'',sync:true};
+        const merged={...cloudMap};
+        for(const [id,e] of Object.entries(entries)){
+            if(e.sync===true){if(merged[id]&&e.localPhoto)merged[id].localPhoto=true;continue}
+            merged[id]={...(cloudMap[id]||{}),...e,sync:false};
+        }
+        entries=merged;cloud=true;
+        setMeta({owner:uid});saveLocal();
+        for(const k of Object.keys(photoCache))if(!localUrls[k])delete photoCache[k];
+        await loadLocalPhotos();
         render();
-    }catch(e){notify('Ophalen mislukt: '+e.message,'error')}
+        await syncPending();
+    }catch(e){notify('Online ophalen mislukt: '+e.message+'. Je gegevens blijven op dit apparaat.','error')}
 }
 
-async function persist(id,obj,file){
-    if(!canEdit || !session) throw Error('Log in om aan te passen.');
-    let path=obj.photoPath||null;
-    if(file){
-        if(!file.type.startsWith('image/'))throw Error('Kies een afbeeldingsbestand.');
-        if(file.size>8*1024*1024)throw Error('Foto max 8 MB.');
-        path=session.user.id+'/'+id+'/'+crypto.randomUUID()+'-'+file.name.replace(/[^a-zA-Z0-9_.-]/g,'_');
-        const up=await supabase.storage.from('bird-photos').upload(path,file,{contentType:file.type});
+async function pushOne(id,retry=true){
+    const e=entries[id];if(!e||!session||!supabase)return;
+    const uid=session.user.id;
+    let path=e.photoPath||null,oldPath=null,blob=null;
+    if(e.pendingPhoto&&e.localPhoto)blob=await photoGet(id);
+    else if(e.photo&&!path)blob=await (await fetch(e.photo)).blob();
+    if(blob){
+        oldPath=path;
+        path=uid+'/'+id+'/'+crypto.randomUUID()+'.jpg';
+        const up=await bucket().upload(path,blob,{contentType:blob.type||'image/jpeg'});
         if(up.error)throw up.error;
     }
-    const {error}=await supabase.from('observations').upsert({user_id:session.user.id,species_id:id,seen_date:obj.date||null,location:obj.location||null,photo_path:path,is_proof_photo:!!obj.proofPhoto},{onConflict:'user_id,species_id'});
-    if(error)throw error;
-    entries[id]={...obj,photoPath:path};
+    const row={user_id:uid,species_id:id,seen_date:e.date||null,location:e.location||null,photo_path:path,is_proof_photo:!!e.proofPhoto};
+    if(hasVideoCol)row.video_url=e.videoUrl||null;
+    const {error}=await supabase.from('observations').upsert(row,{onConflict:'user_id,species_id'});
+    if(error){
+        if(hasVideoCol&&/video_url/.test(error.message||'')&&retry){hasVideoCol=false;if(blob)await bucket().remove([path]).catch(()=>{});return pushOne(id,false)}
+        if(blob)await bucket().remove([path]).catch(()=>{});
+        throw error;
+    }
+    if(oldPath&&oldPath!==path)await bucket().remove([oldPath]).catch(()=>{});
+    entries[id]={...entries[id],photoPath:path,sync:true,pendingPhoto:false};
+    delete entries[id].photo;
+    saveLocal();
+}
+
+async function syncPending(){
+    if(!supabase||!session||syncing)return;
+    syncing=true;lastSyncError='';
+    try{for(const id of Object.keys(entries)){if(entries[id].sync!==true)await pushOne(id)}}
+    catch(e){lastSyncError=e.message}
+    finally{syncing=false}
+    saveLocal();render();
+}
+
+// Altijd eerst lokaal opslaan; daarna (indien ingelogd) online bijwerken.
+async function persist(id,obj,file){
+    const old=entries[id]||{};
+    const o={...old,...obj,seen:true};
+    o.videoUrl=normVideoUrl(obj.videoUrl!==undefined?obj.videoUrl:old.videoUrl);
+    if(file){
+        if(!file.type.startsWith('image/'))throw Error('Kies een afbeeldingsbestand.');
+        if(file.size>30*1024*1024)throw Error('Deze foto is erg groot (max. 30 MB). Kies een kleinere.');
+        const blob=await compressImage(file);
+        await photoPut(id,blob);setLocalUrl(id,blob);
+        o.localPhoto=true;o.pendingPhoto=true;
+    }
+    o.sync=false;entries[id]=o;saveLocal();
+    lastSyncError='';
+    if(session&&supabase){try{await pushOne(id)}catch(e){lastSyncError=e.message}}
 }
 
 async function removeEntry(id){
-    if(!canEdit || !session) throw Error('Log in om te verwijderen.');
-    const {error}=await supabase.from('observations').delete().eq('species_id',id);
-    if(error)throw error;
+    const e=entries[id];
     delete entries[id];
+    if(localUrls[id]){URL.revokeObjectURL(localUrls[id]);delete localUrls[id]}
+    delete photoCache[id];
+    await photoDel(id).catch(()=>{});
+    saveLocal();
+    if(session&&supabase){
+        const {error}=await supabase.from('observations').delete().eq('species_id',id).eq('user_id',session.user.id);
+        if(error)throw error;
+        if(e?.photoPath)await bucket().remove([e.photoPath]).catch(()=>{});
+    }
 }
 
 async function photoUrl(id){
-    let e=entries[id];
+    const e=entries[id];
     if(!e)return '';
+    if(localUrls[id])return localUrls[id];
     if(e.photo)return e.photo;
     if(!e.photoPath||!supabase)return '';
-    const pub=supabase.storage.from('bird-photos').getPublicUrl(e.photoPath);
-    if(pub?.data?.publicUrl) return pub.data.publicUrl;
-    const {data,error}=await supabase.storage.from('bird-photos').createSignedUrl(e.photoPath,3600);
-    return error?'':data.signedUrl;
+    const {data,error}=await bucket().createSignedUrl(e.photoPath,3600);
+    if(!error&&data?.signedUrl)return data.signedUrl;
+    const pub=bucket().getPublicUrl(e.photoPath);
+    return pub?.data?.publicUrl||'';
 }
-
-let photoCache={};
+async function refreshPhoto(id){
+    if(localUrls[id]){photoCache[id]=localUrls[id];return}
+    delete photoCache[id];
+    if(entries[id]?.photoPath)photoCache[id]=await photoUrl(id);
+}
 async function loadPhotos(){
     if(!supabase)return;
     const ps=Object.entries(entries).filter(([id,e])=>e.photoPath&&!Object.prototype.hasOwnProperty.call(photoCache,id));
     await Promise.all(ps.map(async([id])=>{photoCache[id]=await photoUrl(id)}));
     render();
+}
+
+async function doLogout(){
+    const unsynced=Object.values(entries).filter(e=>e.sync!==true).length;
+    const t='Uitloggen? Je gegevens blijven in je account staan; de kopie op dit apparaat wordt gewist.'+(unsynced?' Let op: '+unsynced+' waarneming(en) zijn nog niet online opgeslagen en gaan dan verloren.':'');
+    if(!confirm(t))return;
+    try{await supabase.auth.signOut()}catch{}
+    session=null;cloud=false;entries={};photoCache={};
+    for(const k of Object.keys(localUrls)){URL.revokeObjectURL(localUrls[k]);delete localUrls[k]}
+    await clearLocalPhotos();setMeta({owner:null});saveLocal();render();
+}
+
+function accountBanner(){
+    if(session||!config||page==='instellingen')return '';
+    if(Date.now()<Number(localStorage.getItem(BANNER)||0))return '';
+    return `<div class="notice"><span><b>Je voortgang staat alleen in deze browser.</b> Maak een account aan om je vogels en foto's veilig op te slaan en op al je apparaten te gebruiken.</span> <button class="button" data-page="instellingen">Account aanmaken</button> <button class="link" id="bannerdismiss" aria-label="Sluit melding">×</button></div>`;
+}
+function showStorage(){
+    const el=$('#storageinfo');if(!el||!navigator.storage?.estimate)return;
+    const fmt=b=>b>=1e9?(b/1e9).toFixed(1)+' GB':(b/1e6).toFixed(1)+' MB';
+    navigator.storage.estimate().then(x=>{if(x&&x.quota)el.textContent='Opslag op dit apparaat: '+fmt(x.usage||0)+' gebruikt van circa '+fmt(x.quota)+' beschikbaar.'}).catch(()=>{});
 }
 
 function birdSticker(s, size=52, cls=''){
@@ -184,7 +326,7 @@ function cardStickerOverlay(s, size=68){
 }
 
 function countSeen(){return Object.keys(entries).filter(k=>entries[k]?.seen).length}
-function countPhoto(){return Object.values(entries).filter(x=>x.seen&&(x.photo||x.photoPath)).length}
+function countPhoto(){return Object.values(entries).filter(x=>x.seen&&hasPh(x)).length}
 
 const iconHome = `<span class="nav-image-icon nav-home-icon" aria-hidden="true"></span>`;
 const iconBird = `<span class="nav-image-icon nav-bird-icon" aria-hidden="true"></span>`;
@@ -246,7 +388,7 @@ function vogels(){
         (s.name+' '+s.scientific).toLowerCase().includes(term.toLowerCase()) &&
         (group==='Alle groepen'||s.group===group) &&
         (rarity==='Alle zeldzaamheden'||s.rarity===rarity) &&
-        (filter==='alle'||(filter==='gezien'&&entries[s.id]?.seen)||(filter==='ongezien'&&!entries[s.id]?.seen)||(filter==='zonderfoto'&&entries[s.id]?.seen&&!entries[s.id]?.photo&&!entries[s.id]?.photoPath))
+        (filter==='alle'||(filter==='gezien'&&entries[s.id]?.seen)||(filter==='ongezien'&&!entries[s.id]?.seen)||(filter==='zonderfoto'&&entries[s.id]?.seen&&!hasPh(entries[s.id])))
     );
 
     arr = [...arr].sort((a,b)=>{
@@ -268,7 +410,7 @@ function featuredPhoto(s){
 }
 
 function fotos(){
-    const hasPhoto=s=>entries[s.id]?.seen&&(entries[s.id].photo||entries[s.id].photoPath);
+    const hasPhoto=s=>entries[s.id]?.seen&&hasPh(entries[s.id]);
     const allPhotos=species.filter(hasPhoto);
     const mooi=allPhotos.filter(s=>!entries[s.id]?.proofPhoto);
     const bewijs=allPhotos.filter(s=>entries[s.id]?.proofPhoto);
@@ -284,7 +426,7 @@ function fotos(){
 }
 
 function ontdekken(){
-    const missing=species.filter(s=>entries[s.id]?.seen&&!entries[s.id]?.photo&&!entries[s.id]?.photoPath);
+    const missing=species.filter(s=>entries[s.id]?.seen&&!hasPh(entries[s.id]));
     const unseen=species.filter(s=>!entries[s.id]?.seen);
     return `${header('Ontdekken','Welke vogel wordt jouw volgende?')}<div class="grid2" style="margin-top:20px;align-items:start"><section class="panel"><div class="panel-header"><h2>Wel gezien, geen foto</h2><span class="pill">${missing.length}</span></div>${missing.length?missing.slice(0,15).map(s=>rowitem(s)).join(''):'<p class="muted">Geen soorten zonder foto.</p>'}</section><section class="panel"><div class="panel-header"><h2>Nog te ontdekken</h2><span class="pill">${unseen.length}</span></div>${unseen.slice(0,15).map(s=>rowitem(s)).join('')}</section></div>`;
 }
@@ -313,9 +455,19 @@ function activateStatBars(){
     bars.forEach(el=>observer.observe(el));
 }
 
-function settings(){return `${header('Instellingen','Beheer voor de eigenaar van dit vogelboek.')}
-<div class="layout"><section class="panel"><h2>${canEdit&&session?'Mijn account':'Eigenaar login'}</h2>${canEdit&&session?`<p>Ingelogd als <b>${esc(session.user.email)}</b>. Je kunt waarnemingen en foto's toevoegen of bewerken.</p><button class="button alt" id="logout">Uitloggen</button>`:`<p class="sectionlead">Dit vogelboek staat in de deel-modus zodat bezoekers alle waarnemingen en foto's direct kunnen bekijken. Log hieronder in als je zelf de eigenaar bent en wijzigingen wilt aanbrengen.</p><form id="loginform"><label class="formfield">E-mailadres<input type="email" class="input" name="email" required></label><label class="formfield">Wachtwoord<input type="password" class="input" name="password" minlength="6" required></label><button class="button" value="login" name="action">Inloggen als eigenaar</button></form>`}</section>
-<section class="panel"><h2>Back-up van je gegevens</h2><p class="sectionlead">Download de waarnemingen als JSON-bestand.</p><button class="button alt" id="export">Download JSON-back-up</button></section></div>`}
+function settings(){
+    const unsynced=Object.values(entries).filter(e=>e.sync!==true).length;
+    const acct=session
+      ? `<p>Ingelogd als <b>${esc(session.user.email)}</b>. Je waarnemingen en foto's worden op dit apparaat én in je account bewaard.</p>${unsynced?`<p class="sectionlead">${unsynced} waarneming(en) wachten nog op online opslag.</p><button class="button" id="syncnow">Nu synchroniseren</button> `:'<p class="sectionlead">Alles is online opgeslagen.</p>'}<button class="button alt" id="logout">Uitloggen</button>`
+      : (!config
+        ? `<p class="sectionlead">Online accounts zijn niet beschikbaar. Je voortgang staat alleen in deze browser.</p>`
+        : `<p class="sectionlead">Je voortgang staat nu alleen in deze browser. Maak een gratis account aan om hem veilig online op te slaan en op meerdere apparaten te gebruiken. Wat je al hebt afgevinkt, wordt meegenomen.</p>
+<form id="signupform"><label class="formfield">E-mailadres<input type="email" class="input" name="email" required></label><label class="formfield">Wachtwoord <small>minimaal 8 tekens</small><input type="password" class="input" name="password" minlength="8" required></label><button class="button" type="submit">Account aanmaken</button></form>
+<h3 style="margin:24px 0 6px">Al een account?</h3>
+<form id="loginform"><label class="formfield">E-mailadres<input type="email" class="input" name="email" required></label><label class="formfield">Wachtwoord<input type="password" class="input" name="password" minlength="6" required></label><button class="button alt" value="login" name="action">Inloggen</button></form>`);
+    return `${header('Instellingen','Account en back-up van je vogelboek.')}
+<div class="layout"><section class="panel"><h2>${session?'Mijn account':'Account'}</h2>${acct}</section>
+<section class="panel"><h2>Back-up van je gegevens</h2><p class="sectionlead">Download de waarnemingen als JSON-bestand.</p><button class="button alt" id="export">Download JSON-back-up</button><p class="muted" id="storageinfo" style="margin-top:14px;font-size:13px"></p></section></div>`}
 
 function modalHtml(){
     if(!modal)return '';
@@ -328,10 +480,10 @@ function modalHtml(){
     if(!canEdit){
         return `<div class="overlay" id="overlay"><div class="modal"><div class="modalhead"><div><div class="eyebrow">${esc(s.group)} · ${esc(s.rarity)}</div><h2 style="margin:5px 0">${esc(s.name)}</h2><i class="muted">${esc(s.scientific)}</i></div><button class="x" id="close">×</button></div>${stickerPanel}<div style="margin-top:20px">${src?`<img class="photo" style="height:auto;max-height:380px;margin-bottom:16px;border-radius:12px" src="${esc(src)}" alt="Eigen foto">`:''}<div class="grid2"><div class="stat" style="padding:14px"><span>Status</span><b style="font-size:18px">${e.seen?'✓ Gezien':'○ Nog niet gezien'}</b></div><div class="stat" style="padding:14px"><span>Notitie</span><br>${hwText||'<span class="muted" style="font-size:13px">—</span>'}</div></div></div></div></div>`;
     }
-    return `<div class="overlay" id="overlay"><div class="modal"><div class="modalhead"><div><div class="eyebrow">${esc(s.group)} · ${esc(s.rarity)}</div><h2 style="margin:5px 0">${esc(s.name)}</h2><i class="muted">${esc(s.scientific)}</i></div><button class="x" id="close">×</button></div>${stickerPanel}<form id="obsform" style="margin-top:22px"><label class="formfield" style="display:flex;align-items:center;gap:10px;flex-direction:row;font-size:16px"><input type="checkbox" id="seen" name="seen" ${e.seen?'checked':''} style="width:19px;height:19px"> Deze soort heb ik gezien</label><div id="obsfields"><div class="grid2"><label class="formfield">Datum <small>optioneel</small><input class="input" type="date" name="date" value="${esc(e.date||'')}"></label><label class="formfield">Locatie <small>optioneel</small><input class="input" name="location" maxlength="240" placeholder="Bijv. Lauwersmeer" value="${esc(e.location||'')}"></label></div><label class="formfield">Mijn eigen foto <small>optioneel; jpg/png/webp, maximaal 8 MB online</small><input class="input" type="file" name="photo" accept="image/*"></label><label class="proof-photo-option"><input type="checkbox" name="proofPhoto" ${e.proofPhoto?'checked':''}><span><b>Dit is een bewijsfoto</b><small>Deze foto komt onderaan bij Mijn foto's, niet tussen mijn mooiste foto's.</small></span></label>${src?`<img class="photo" src="${esc(src)}" alt="Eigen foto">`:''}</div><div style="display:flex;justify-content:space-between;gap:10px;margin-top:25px"><button type="button" class="button danger" id="delete" ${!e.seen?'disabled':''}>Verwijder waarneming</button><button type="submit" class="button" id="save">Opslaan</button></div></form></div></div>`;
+    return `<div class="overlay" id="overlay"><div class="modal"><div class="modalhead"><div><div class="eyebrow">${esc(s.group)} · ${esc(s.rarity)}</div><h2 style="margin:5px 0">${esc(s.name)}</h2><i class="muted">${esc(s.scientific)}</i></div><button class="x" id="close">×</button></div>${stickerPanel}<form id="obsform" style="margin-top:22px"><label class="formfield" style="display:flex;align-items:center;gap:10px;flex-direction:row;font-size:16px"><input type="checkbox" id="seen" name="seen" ${e.seen?'checked':''} style="width:19px;height:19px"> Deze soort heb ik gezien</label><div id="obsfields"><div class="grid2"><label class="formfield">Datum <small>optioneel</small><input class="input" type="date" name="date" value="${esc(e.date||'')}"></label><label class="formfield">Locatie <small>optioneel</small><input class="input" name="location" maxlength="240" placeholder="Bijv. Lauwersmeer" value="${esc(e.location||'')}"></label></div><label class="formfield">Mijn eigen foto <small>optioneel; wordt automatisch verkleind</small><input class="input" type="file" name="photo" accept="image/*"></label><label class="proof-photo-option"><input type="checkbox" name="proofPhoto" ${e.proofPhoto?'checked':''}><span><b>Dit is een bewijsfoto</b><small>Deze foto komt onderaan bij Mijn foto's, niet tussen mijn mooiste foto's.</small></span></label>${src?`<img class="photo" src="${esc(src)}" alt="Eigen foto">`:''}<label class="formfield">Filmpje <small>optioneel; link naar een video in je eigen GitHub</small><input class="input" type="url" name="videoUrl" placeholder="https://jouwnaam.github.io/vogelfilmpjes/filmpje.mp4" value="${esc(e.videoUrl||'')}"></label>${videoHelp()}${videoHtml(e)}</div><div style="display:flex;justify-content:space-between;gap:10px;margin-top:25px"><button type="button" class="button danger" id="delete" ${!e.seen?'disabled':''}>Verwijder waarneming</button><button type="submit" class="button" id="save">Opslaan</button></div></form></div></div>`;
 }
 
-function render(){const views={dashboard,vogels,fotos,ontdekken,statistieken:stats,instellingen:settings};$('#app').innerHTML=`<div class="shell"><aside class="sidebar"><a class="logo" href="./" aria-label="Terug naar de startpagina van Mijn Vogelboek">Mijn Vogelboek<small>Vogels verzamelen</small></a><div class="nav">${nav()}</div><div class="foot"><div class="account"><button class="button alt" data-page="instellingen" style="display:flex;align-items:center;justify-content:center;gap:9px;font-size:15px">${iconGear}<span>Instellingen</span></button></div><p>Een online dagboek voor vogels.</p></div></aside><main class="main">${message?`<div class="notice ${msgType}">${esc(message)} <button class="link" id="dismiss">×</button></div>`:''}${(views[page]||dashboard)()}</main><nav class="mobile-nav">${tabs.map(([k,ic,t])=>`<button data-page="${k}" class="${k===page?'active':''}"><span style="font-size:19px;display:flex;align-items:center;height:22px">${ic}</span>${t}</button>`).join('')}<button data-page="instellingen" class="${page==='instellingen'?'active':''}"><span style="font-size:19px;display:flex;align-items:center;height:22px">${iconGear}</span><span>Instellingen</span></button></nav></div>${modalHtml()}`;const f=$('#obsfields');if(f&&$('#seen'))f.style.opacity=$('#seen').checked?'1':'.45';if(supabase&&Object.values(entries).some(e=>e.photoPath)&&Object.entries(entries).some(([id,e])=>e.photoPath&&!Object.prototype.hasOwnProperty.call(photoCache,id)))loadPhotos();if(page==='dashboard')mountCollage({species,entries,stickerCandidates,onSelect:id=>{modal=id;render();}});if(page==='statistieken')activateStatBars()}
+function render(){const views={dashboard,vogels,fotos,ontdekken,statistieken:stats,instellingen:settings};$('#app').innerHTML=`<div class="shell"><aside class="sidebar"><a class="logo" href="./" aria-label="Terug naar de startpagina van Mijn Vogelboek">Mijn Vogelboek<small>Vogels verzamelen</small></a><div class="nav">${nav()}</div><div class="foot"><div class="account"><button class="button alt" data-page="instellingen" style="display:flex;align-items:center;justify-content:center;gap:9px;font-size:15px">${iconGear}<span>Instellingen</span></button></div><p>Een online dagboek voor vogels.</p></div></aside><main class="main">${message?`<div class="notice ${msgType}">${esc(message)} <button class="link" id="dismiss">×</button></div>`:''}${accountBanner()}${(views[page]||dashboard)()}</main><nav class="mobile-nav">${tabs.map(([k,ic,t])=>`<button data-page="${k}" class="${k===page?'active':''}"><span style="font-size:19px;display:flex;align-items:center;height:22px">${ic}</span>${t}</button>`).join('')}<button data-page="instellingen" class="${page==='instellingen'?'active':''}"><span style="font-size:19px;display:flex;align-items:center;height:22px">${iconGear}</span><span>Instellingen</span></button></nav></div>${modalHtml()}`;const f=$('#obsfields');if(f&&$('#seen'))f.style.opacity=$('#seen').checked?'1':'.45';if(supabase&&Object.values(entries).some(e=>e.photoPath)&&Object.entries(entries).some(([id,e])=>e.photoPath&&!Object.prototype.hasOwnProperty.call(photoCache,id)))loadPhotos();if(page==='dashboard')mountCollage({species,entries,stickerCandidates,onSelect:id=>{modal=id;render();}});if(page==='statistieken')activateStatBars();if(page==='instellingen')showStorage()}
 
 window.addEventListener('hashchange',()=>{
     const newPage=getHashPage();
@@ -343,10 +495,10 @@ window.addEventListener('hashchange',()=>{
     }
 });
 
-document.addEventListener('click',async ev=>{let t=ev.target.closest('[data-page],[data-edit],[data-toggle],#close,#delete,#logout,#export,#dismiss');if(!t)return;if(t.dataset.page){const target=t.dataset.page;if(location.hash==='#'+target){page=target;modal=null;render();window.scrollTo(0,0)}else{location.hash=target}}else if(t.dataset.edit){modal=t.dataset.edit;render()}else if(t.dataset.toggle){const id=t.dataset.toggle;try{let wasSeen = entries[id]?.seen; if(wasSeen){await removeEntry(id)}else{await persist(id,{seen:true,date:'',location:''});}render();if(!wasSeen)celebrateSeen(id)}catch(e){notify(e.message,'error')}}else if(t.id==='close'){modal=null;render()}else if(t.id==='dismiss'){message='';render()}else if(t.id==='delete'){if(!confirm('Wil je deze waarneming verwijderen?'))return;try{await removeEntry(modal);modal=null;render()}catch(e){notify(e.message,'error')}}else if(t.id==='logout'){await supabase.auth.signOut();session=null;canEdit=false;await fetchCloud();render()}else if(t.id==='export'){const payload=JSON.stringify({version:1,species,entries},null,2);const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([payload],{type:'application/json'}));a.download='mijn-vogelboek-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)}});
+document.addEventListener('click',async ev=>{let t=ev.target.closest('[data-page],[data-edit],[data-toggle],#close,#delete,#logout,#export,#dismiss');if(!t)return;if(t.dataset.page){const target=t.dataset.page;if(location.hash==='#'+target){page=target;modal=null;render();window.scrollTo(0,0)}else{location.hash=target}}else if(t.dataset.edit){modal=t.dataset.edit;render()}else if(t.dataset.toggle){const id=t.dataset.toggle;try{let wasSeen = entries[id]?.seen; if(wasSeen){await removeEntry(id)}else{await persist(id,{seen:true,date:'',location:''});}render();if(!wasSeen)celebrateSeen(id)}catch(e){notify(e.message,'error')}}else if(t.id==='close'){modal=null;render()}else if(t.id==='dismiss'){message='';render()}else if(t.id==='delete'){if(!confirm('Wil je deze waarneming verwijderen?'))return;try{await removeEntry(modal);modal=null;render()}catch(e){notify(e.message,'error')}}else if(t.id==='logout'){await doLogout()}else if(t.id==='export'){const payload=JSON.stringify({version:1,species,entries},null,2);const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([payload],{type:'application/json'}));a.download='mijn-vogelboek-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)}});
 document.addEventListener('input',e=>{if(e.target.id==='search'){let pos=e.target.selectionStart;term=e.target.value;render();const el=$('#search');el.focus();el.setSelectionRange(pos,pos)}});
 document.addEventListener('change',async e=>{if(e.target.id==='group'){group=e.target.value;render()}else if(e.target.id==='rarity'){rarity=e.target.value;render()}else if(e.target.id==='filter'){filter=e.target.value;render()}else if(e.target.id==='sort'){sortBy=e.target.value;render()}else if(e.target.id==='seen'){$('#obsfields').style.opacity=e.target.checked?'1':'.45'}});
-document.addEventListener('submit',async ev=>{if(ev.target.id==='obsform'){ev.preventDefault();const f=ev.target;if(busy)return;busy=true;try{let justSeen = false; if(!f.elements.seen.checked){await removeEntry(modal)}else{const old=entries[modal]||{}; if(!old.seen) justSeen=true; await persist(modal,{...old,seen:true,date:f.elements.date.value,location:f.elements.location.value,proofPhoto:f.elements.proofPhoto.checked},f.elements.photo.files[0]);if(cloud){delete photoCache[modal];if(entries[modal].photoPath)photoCache[modal]=await photoUrl(modal)}}const savedSpeciesId=modal;modal=null;notify('Waarneming opgeslagen.','success'); if(justSeen) celebrateSeen(savedSpeciesId);}catch(e){notify('Opslaan mislukt: '+e.message,'error')}finally{busy=false}}else if(ev.target.id==='loginform'){ev.preventDefault();const f=ev.target;const email=f.elements.email.value,password=f.elements.password.value;try{const result=await supabase.auth.signInWithPassword({email,password});if(result.error)throw result.error;notify('Je bent ingelogd als eigenaar.','success')}catch(e){notify(e.message,'error')}}});
+document.addEventListener('submit',async ev=>{if(ev.target.id==='obsform'){ev.preventDefault();const f=ev.target;if(busy)return;busy=true;try{let justSeen = false; if(!f.elements.seen.checked){await removeEntry(modal)}else{const old=entries[modal]||{}; if(!old.seen) justSeen=true; await persist(modal,{...old,seen:true,date:f.elements.date.value,location:f.elements.location.value,proofPhoto:f.elements.proofPhoto.checked,videoUrl:f.elements.videoUrl.value},f.elements.photo.files[0]);await refreshPhoto(modal)}const savedSpeciesId=modal;modal=null;notify(lastSyncError?('Opgeslagen op dit apparaat. Online opslaan lukte niet: '+lastSyncError):(session?'Waarneming opgeslagen en gesynchroniseerd.':'Waarneming opgeslagen op dit apparaat.'),lastSyncError?'error':'success'); if(justSeen) celebrateSeen(savedSpeciesId);}catch(e){notify('Opslaan mislukt: '+e.message,'error')}finally{busy=false}}else if(ev.target.id==='loginform'){ev.preventDefault();const f=ev.target;const email=f.elements.email.value,password=f.elements.password.value;try{const result=await supabase.auth.signInWithPassword({email,password});if(result.error)throw result.error;notify('Je bent ingelogd.','success')}catch(e){notify(e.message,'error')}}});
 initCloud();
 // Stickers zijn decoratief: een netwerkfout mag het vogelboek nooit blokkeren.
 loadStickerIndex().then(()=>{const r=stickerDiagnostics(species);console.info('Stickerkandidaten:',r.candidates,'/',r.total,'; zonder match:',r.unresolved.length);render();}).catch(err=>console.warn('Stickerindex niet beschikbaar:',err));
@@ -377,3 +529,20 @@ window.vogelboekStickerRapport=()=>{
   setTimeout(()=>URL.revokeObjectURL(a.href),3000);
   return report;
 };
+
+document.addEventListener('click',async ev=>{
+    const t=ev.target.closest('#bannerdismiss,#syncnow');if(!t)return;
+    if(t.id==='bannerdismiss'){try{localStorage.setItem(BANNER,String(Date.now()+7*864e5))}catch{}render()}
+    else{await syncPending();notify(lastSyncError?'Synchroniseren mislukt: '+lastSyncError:'Alles is online opgeslagen.',lastSyncError?'error':'success')}
+});
+document.addEventListener('submit',async ev=>{
+    if(ev.target.id!=='signupform')return;
+    ev.preventDefault();
+    if(!supabase){notify('Online verbinding is nu niet beschikbaar.','error');return}
+    const f=ev.target;
+    try{
+        const r=await supabase.auth.signUp({email:f.elements.email.value,password:f.elements.password.value,options:{emailRedirectTo:location.origin+location.pathname}});
+        if(r.error)throw r.error;
+        notify(r.data.session?'Account aangemaakt. Je voortgang wordt nu ook online opgeslagen.':'Account aangemaakt. Bevestig je e-mailadres via de mail die je krijgt en log daarna in.','success');
+    }catch(e){notify(e.message,'error')}
+});
