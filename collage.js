@@ -22,62 +22,77 @@ function hash(s) {
 const rand = n => (Math.sin(n*12.9898+78.233)*43758.5453)%1;
 function safeRand(n) {const r=rand(n);return r-Math.floor(r);}
 
-// Het middelste aantal krijgt een werkelijk vrijgehouden rechthoek.
-// Iedere sticker heeft zijn eigen hitbox; ruimtelijke hash voorkomt O(n³)-werk.
+// Het middelste gebied (het getal) blijft vrij. De stickers worden willekeurig, maar stabiel per soort,
+// rond het getal geplaatst: ze groeien als een ovale wolk vanuit het getal naar buiten. Bij weinig soorten
+// blijft die wolk compact rond het getal; bij veel soorten vult hij het hele kader.
+function seeded(seed){
+  let a=seed>>>0;
+  return function(){
+    a=(a+0x6D2B79F5)>>>0;
+    let t=a;
+    t=Math.imul(t^(t>>>15),t|1);
+    t^=t+Math.imul(t^(t>>>7),t|61);
+    return ((t^(t>>>14))>>>0)/4294967296;
+  };
+}
 function pack(birds, width) {
   const n=birds.length;
   const w=Math.max(260,Math.round(width));
   const narrow=w<530;
   const baseH=narrow?Math.max(480,Math.min(2300,500+n*3.5)):Math.max(440,Math.min(1650,440+n*1.9));
-  const h=Math.ceil(baseH);
+  // Bij weinig soorten een lager kader, zodat het niet leeg en ijl oogt.
+  let h=Math.ceil(baseH);
+  const compact=Math.max(narrow?400:340,260+n*9);
+  if(compact<h)h=Math.ceil(compact);
   const area=w*h;
   const nominal=Math.min(narrow?92:120,Math.max(narrow?24:29,Math.sqrt(area/Math.max(12,n)*0.46)));
   const cx=w/2,cy=h/2;
   const holeW=Math.min(w*.55,narrow?155:220),holeH=narrow?115:155;
-  const bins=new Map();
-  const cell=46;
+  const pad=2.0;
   const out=[];
-  function key(x,y){return x+','+y}
-  function eachNearby(x,y,s,fn){
-    const l=Math.floor((x-s/2-7)/cell), r=Math.floor((x+s/2+7)/cell);
-    const t=Math.floor((y-s/2-7)/cell), b=Math.floor((y+s/2+7)/cell);
-    for(let a=l;a<=r;a++)for(let z=t;z<=b;z++)for(const j of bins.get(key(a,z))||[])if(fn(out[j]))return true;
-    return false;
-  }
-  function insert(p){
-    const i=out.length;out.push(p);
-    for(let a=Math.floor((p.x-p.s/2-7)/cell);a<=Math.floor((p.x+p.s/2+7)/cell);a++)
-      for(let z=Math.floor((p.y-p.s/2-7)/cell);z<=Math.floor((p.y+p.s/2+7)/cell);z++){
-        const k=key(a,z);if(!bins.has(k))bins.set(k,[]);bins.get(k).push(i);
-      }
-  }
+  // Vorm van de wolk: even breed als het getal, zodat de stickers er netjes omheen komen.
+  const asp=holeW/holeH;
+  const needArea=n*nominal*nominal/0.40;
+  let rr=Math.sqrt((needArea+holeW*holeH)/(Math.PI*asp));
+  rr=Math.max(rr,holeH/2+nominal*0.75,(holeW/2+nominal*0.75)/asp);
+  const baseAx=Math.min(w/2-4,rr*asp), baseAy=Math.min(h/2-4,rr);
   const ordered=[...birds].sort((a,b)=>hash(a.id)-hash(b.id));
-  // Voor een kleine lijst mogen vogels groter zijn; voor een lange lijst
-  // wordt de ruimte gevuld met compacte, maar nog duidelijk herkenbare stickers.
-  ordered.forEach((bird,index)=>{
-    const jitter=.81+safeRand(hash(bird.id))*0.42;
-    let s=Math.max(18,nominal*jitter);
+  const choices=n<40?10:6;
+  ordered.forEach(bird=>{
+    const rng=seeded(hash(bird.id)^0x9E3779B9);
+    const jitter=.78+rng()*0.46;
+    const s=Math.max(18,nominal*jitter);
     let chosen=null;
-    for(let shrink=0;shrink<6&&!chosen;shrink++){
-      const step=s*(0.88**shrink), pad=2.0;
-      for(let k=0;k<3200;k++){
-        // Gulden-hoekspiraal met stabiele per-soort jitter: organische spreiding.
-        const prog=(k+.5)/3200;
-        const theta=k*2.399963229728653+hash(bird.id)%29;
-        const rad=Math.sqrt(prog);
-        const x=cx+Math.cos(theta)*rad*(w/2-step*.65);
-        const y=cy+Math.sin(theta)*rad*(h/2-step*.65);
-        const left=x-step/2,top=y-step/2;
-        if(left<4||top<4||left+step>w-4||top+step>h-4)continue;
-        if(left<cx+holeW/2+pad&&left+step>cx-holeW/2-pad&&top<cy+holeH/2+pad&&top+step>cy-holeH/2-pad)continue;
-        const conflict=eachNearby(x,y,step,p=>Math.abs(p.x-x)<(p.s+step)*.44+pad && Math.abs(p.y-y)<(p.s+step)*.44+pad);
-        if(!conflict){chosen={id:bird.id,bird,x,y,s:step,deg:(safeRand(hash(bird.id)+10)-.5)*19};break;}
+    for(let shrink=0;shrink<7&&!chosen;shrink++){
+      const step=s*(0.88**shrink);
+      const half=step/2+4;
+      if(w-2*half<=0||h-2*half<=0)continue;
+      const grow=1+0.2*shrink;
+      const ax=Math.min(w/2-4,baseAx*grow), ay=Math.min(h/2-4,baseAy*grow);
+      const attempts=700+450*shrink;
+      let best=null,bestScore=-Infinity,found=0;
+      for(let k=0;k<attempts&&found<choices;k++){
+        const x=Math.max(half,cx-ax)+rng()*(Math.min(w-half,cx+ax)-Math.max(half,cx-ax));
+        const y=Math.max(half,cy-ay)+rng()*(Math.min(h-half,cy+ay)-Math.max(half,cy-ay));
+        const ex=(x-cx)/ax, ey=(y-cy)/ay;
+        if(ex*ex+ey*ey>1)continue;
+        // vrijgehouden rechthoek voor het getal
+        if(Math.abs(x-cx)<holeW/2+step*.44+pad&&Math.abs(y-cy)<holeH/2+step*.44+pad)continue;
+        let ok=true;
+        for(let j=0;j<out.length;j++){
+          const p=out[j],lim=(p.s+step)*.44+pad;
+          if(Math.abs(p.x-x)<lim&&Math.abs(p.y-y)<lim){ok=false;break}
+        }
+        if(!ok)continue;
+        found++;
+        // Kies de vrije plek die het dichtst bij het getal ligt: zo groeit de wolk gelijkmatig naar buiten.
+        const sc=-Math.hypot((x-cx)/asp,y-cy)+rng()*step*0.35;
+        if(sc>bestScore){bestScore=sc;best={x,y}}
       }
+      if(best)chosen={id:bird.id,bird,x:best.x,y:best.y,s:step,deg:(safeRand(hash(bird.id)+10)-.5)*19};
     }
-    if(chosen)insert(chosen);
+    if(chosen)out.push(chosen);
   });
-  // Als uitzonderlijk veel soorten niet meer in het kader passen, wordt het
-  // kader uitgebreid en opnieuw ingedeeld (geen stilzwijgend verdwenen vogels).
   return {positions:out,width:w,height:h,count:n,missing:n-out.length};
 }
 
