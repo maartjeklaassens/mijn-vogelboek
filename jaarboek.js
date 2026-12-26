@@ -24,12 +24,45 @@ let year = Number(sessionStorage.getItem('jb-selected-year')) || startingYear();
 if(!validYear(year))year=startingYear();
 let tab = 'list', search = '', notice = '', error = false;
 let client = null, user = null, ready = false, loading = false;
-let yearsCache = new Map(), mediaCache = new Map(), signedCache = new Map();
+let yearsCache = new Map(), mediaCache = new Map(), signedCache = new Map(), goalsCache = new Map();
 let lastDraw = '', processing = false, liveDialogSpecies = null;
 const SPECIES = seed;
 const byId = new Map(SPECIES.map(s=>[s.id,s]));
 const yearKey = y => `vogelboek-jaarlijst-v1-anon-${y}`;
 const guestData = y => {try{return JSON.parse(localStorage.getItem(yearKey(y))||'{}')}catch{return {}}};
+// Jaardoelen zijn onafhankelijk van zowel jaarwaarnemingen als levenslijst.
+const goalKey = y => `vogelboek-jaardoel-v1-anon-${y}`;
+const guestGoal = y => {
+  const value = Number(localStorage.getItem(goalKey(y)));
+  return Number.isInteger(value) && value>=1 && value<=SPECIES.length ? value : null;
+};
+function getGoal(){return goalsCache.get(year) ?? null;}
+// Doel mag lager zijn dan het reeds geziene aantal: >100% is een prima resultaat.
+function goalPercent(count, target){return target ? Math.round(count*100/target) : 0;}
+async function saveGoal(value){
+  const selected=year, accountId=user?.id??null;
+  if(value!==null && (!Number.isInteger(value) || value<1 || value>SPECIES.length))
+    throw Error(`Kies een doel tussen 1 en ${SPECIES.length} vogelsoorten.`);
+  if(user&&client){
+    const uid=user.id;
+    if(value===null){
+      const {error:e}=await client.from('year_goals').delete().eq('user_id',uid).eq('year',selected);
+      if(e)throw e;
+    }else{
+      const {error:e}=await client.from('year_goals').upsert({user_id:uid,year:selected,target_species:value},{onConflict:'user_id,year'});
+      if(e)throw e;
+    }
+  }else if(value===null){
+    localStorage.removeItem(goalKey(selected));
+  }else{
+    localStorage.setItem(goalKey(selected),String(value));
+  }
+  if(year===selected && (user?.id??null)===accountId){
+    goalsCache.set(selected,value);
+    draw(true);
+  }
+}
+
 const dateString = date => `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
 function report(message,isError=false){notice=message;error=isError;draw(true);}
 function getSightings(){if(!yearsCache.has(year))yearsCache.set(year,new Map());return yearsCache.get(year);}
@@ -52,7 +85,7 @@ async function initializeAuth(){
       const uid=session?.user?.id||null;
       if(uid!==(user?.id||null)){
         user=session?.user||null;
-        yearsCache.clear();mediaCache.clear();signedCache.clear();
+        yearsCache.clear();mediaCache.clear();signedCache.clear();goalsCache.clear();
         reloadYear();
       }
     });
@@ -65,7 +98,7 @@ async function recheckAuth(){
   const newUser=data?.session?.user||null;
   if((newUser?.id||null)!==(user?.id||null)){
     user=newUser;
-    yearsCache.clear();mediaCache.clear();signedCache.clear();
+    yearsCache.clear();mediaCache.clear();signedCache.clear();goalsCache.clear();
     await reloadYear();
   }
 }
@@ -75,19 +108,32 @@ async function reloadYear(){
   try{
     if(user&&client){
       const uid=user.id;
-      const [sightings,media]=await Promise.all([
+      // Doelen worden los opgevraagd; bij een ontbrekende SQL-migratie blijven
+      // jaarwaarnemingen en media gewoon functioneren.
+      const [sightings,media,goalResult]=await Promise.all([
         client.from('year_sightings').select('species_id,observed_on,location').eq('user_id',uid).eq('year',selected),
-        client.from('year_media').select('id,species_id,kind,object_key,external_url,filename,mime_type,size_bytes,created_at').eq('user_id',uid).eq('year',selected).order('created_at',{ascending:false})
+        client.from('year_media').select('id,species_id,kind,object_key,external_url,filename,mime_type,size_bytes,created_at').eq('user_id',uid).eq('year',selected).order('created_at',{ascending:false}),
+        client.from('year_goals').select('target_species').eq('user_id',uid).eq('year',selected).maybeSingle()
       ]);
       if(sightings.error)throw sightings.error;
       if(media.error)throw media.error;
       if(year===selected){
         yearsCache.set(year,new Map(sightings.data.map(r=>[r.species_id,r])));
         mediaCache.set(year,media.data);
+        if(goalResult.error){
+          console.warn('Jaarlijst: jaardoel niet beschikbaar; controleer database/03_jaardoelen.sql',goalResult.error);
+          goalsCache.set(year,null);
+        }else{
+          goalsCache.set(year,goalResult.data?.target_species ?? null);
+        }
       }
     }else{
       const data=guestData(selected);
-      if(year===selected){yearsCache.set(year,new Map(Object.entries(data).map(([id,row])=>[id,{species_id:id,...row}])));mediaCache.set(year,[]);}
+      if(year===selected && !user){
+        yearsCache.set(year,new Map(Object.entries(data).map(([id,row])=>[id,{species_id:id,...row}])));
+        mediaCache.set(year,[]);
+        goalsCache.set(year,guestGoal(selected));
+      }
     }
   }catch(e){
     console.error('Jaarlijst ophalen',e);
@@ -133,8 +179,9 @@ async function importGuest(){
   if(!user||!client)return;
   const saved=guestData(year);
   const ids=Object.keys(saved).filter(id=>byId.has(id));
-  if(!ids.length)return;
-  if(!confirm(`Wil je ${ids.length} lokale jaarwaarnemingen uit ${year} toevoegen aan je account? Bestaande accountwaarnemingen worden NIET overschreven.`))return;
+  const localTarget=guestGoal(year);
+  if(!ids.length && !localTarget)return;
+  if(!confirm(`Wil je ${ids.length} lokale jaarwaarnemingen${localTarget?' en je lokale jaardoel':''} uit ${year} importeren? Bestaande accountgegevens worden NIET overschreven.`))return;
   const existing=getSightings();
   const missing=ids.filter(id=>!existing.has(id));
   if(missing.length){
@@ -142,9 +189,13 @@ async function importGuest(){
     const {error:e}=await client.from('year_sightings').insert(rows);
     if(e)throw e;
   }
+  // Een bestaand online jaardoel nooit overschrijven met een gastdoel.
+  const importedGoal=localTarget && !getGoal();
+  if(importedGoal)await saveGoal(localTarget);
   localStorage.removeItem(yearKey(year));
+  if(localTarget)localStorage.removeItem(goalKey(year));
   await reloadYear();
-  report(`${missing.length} jaarwaarnemingen toegevoegd. ${ids.length-missing.length} bestaande waarnemingen bleven ongewijzigd.`);
+  report(`${missing.length} jaarwaarnemingen toegevoegd.${importedGoal?' Je lokale jaardoel is meegenomen.':''} Bestaande accountgegevens bleven ongewijzigd.`);
 }
 
 async function compressPhoto(file){
@@ -286,17 +337,17 @@ function yearBirdRow(s,sight){
   return `<div class="jb-bird ${checked?'is-checked':''}">
   <input type="checkbox" data-jb-check="${esc(s.id)}" aria-label="Voeg ${esc(s.name)} toe aan mijn jaarlijst" ${checked?'checked':''} ${!isYearAvailable()?'disabled':''}>
   <div class="jb-bird-title"><strong>${esc(s.name)}</strong><small>${esc(s.scientific)}</small></div>
-  <button type="button" class="jb-mini" data-jb-detail="${esc(s.id)}">${checked?'Details · media':'Details'}</button>
+  <button type="button" class="jb-mini" data-jb-detail="${esc(s.id)}">Details</button>
   </div>`;
 }
 function yearListHtml(){
   const sight=getSightings();
   // Het bovenste gedeelte laat alleen de waarnemingen uit het geselecteerde jaar zien.
-  // De originele zoekfunctie eronder blijft ALLE vogelsoorten doorzoeken.
+  // De zoeklijst eronder bevat uitsluitend nog NIET aangevinkte soorten.
   const seenBirds=SPECIES.filter(s=>sight.has(s.id))
     .sort((a,b)=>a.name.localeCompare(b.name,'nl'));
   const query=search.trim().toLocaleLowerCase('nl');
-  const birds=SPECIES.filter(s=>(`${s.name} ${s.scientific} ${s.group}`).toLocaleLowerCase('nl').includes(query));
+  const birds=SPECIES.filter(s=>!sight.has(s.id) && (`${s.name} ${s.scientific} ${s.group}`).toLocaleLowerCase('nl').includes(query));
   return `<section class="jb-year-section" aria-labelledby="jb-seen-heading">
     <div class="jb-year-section-heading">
       <h2 id="jb-seen-heading">Al gezien in ${year}</h2>
@@ -307,11 +358,11 @@ function yearListHtml(){
       : `<div class="jb-placeholder">Je hebt nog geen vogels aan je jaarlijst voor ${year} toegevoegd.</div>`}
   </section>
   <section class="jb-year-section jb-search-section" aria-labelledby="jb-add-heading">
-    <div class="jb-year-section-heading"><h2 id="jb-add-heading">Vogels zoeken en toevoegen</h2></div>
+    <div class="jb-year-section-heading"><h2 id="jb-add-heading">Nog niet gezien in ${year}</h2></div>
     <div class="jb-tools"><input class="jb-search" id="jb-search" value="${esc(search)}" placeholder="Zoek een vogel of vogelgroep" aria-label="Zoek vogels"></div>
     ${birds.length
       ? `<div class="jb-list">${birds.map(s=>yearBirdRow(s,sight)).join('')}</div>`
-      : `<div class="jb-placeholder">Geen vogels gevonden voor deze zoekopdracht.</div>`}
+      : `<div class="jb-placeholder">${search.trim()?'Geen nog niet geziene vogels gevonden voor deze zoekopdracht.':'Je hebt alle soorten aan je jaarlijst toegevoegd!'}</div>`}
   </section>`;
 }
 function galleryHtml(kind){
@@ -324,6 +375,24 @@ function galleryHtml(kind){
       <div class="jb-tile-info"><strong>${esc(bird?.name||m.species_id)}</strong><button type="button" class="jb-mini" data-jb-detail="${esc(m.species_id)}">Bewerk</button></div></article>`;
   }).join('')}</div>`;
 }
+function goalHtml(){
+  const target=getGoal(), count=getSightings().size;
+  const pct=goalPercent(count,target);
+  return `<section class="jb-goal" aria-label="Persoonlijk jaardoel">
+    <div class="jb-goal-left"><span class="jb-goal-kicker">Jaardoel ${year}</span>
+      ${target
+        ? `<div class="jb-goal-score"><strong>${count} / ${target}</strong> soorten <span class="jb-goal-pct">${pct}%</span></div>
+           <div class="jb-goal-track" role="progressbar" aria-label="Voortgang jaardoel" aria-valuemin="0" aria-valuemax="${target}" aria-valuenow="${Math.min(count,target)}"><span style="width:${Math.min(100,pct)}%"></span></div>`
+        : `<p class="jb-goal-hint">Stel een doel in voor hoeveel vogelsoorten je dit jaar wilt zien.</p>`}
+    </div>
+    <form class="jb-goal-form" id="jb-goal-form">
+      <label for="jb-goal-input">Doel (soorten)</label>
+      <div class="jb-goal-controls"><input id="jb-goal-input" name="target" inputmode="numeric" type="number" min="1" max="${SPECIES.length}" step="1" placeholder="Bijv. 150" value="${target??''}" required>
+      <button class="jb-secondary" type="submit">${target?'Wijzig':'Instellen'}</button>
+      ${target?'<button class="jb-goal-delete" type="button" data-jb-remove-goal aria-label="Jaardoel verwijderen">×</button>':''}</div>
+    </form>
+  </section>`;
+}
 function mainHtml(){
   const sightings=getSightings();
   return `<div class="jb-heading"><div><h1>Mijn jaarlijst</h1><div class="jb-muted">Jouw vogels, foto's en filmpjes van ${year}. Los van je levenslijst.</div></div>
@@ -331,9 +400,10 @@ function mainHtml(){
   <div class="jb-stats"><div class="jb-number"><strong>${sightings.size}</strong><span>Soorten gezien</span></div>
   <div class="jb-number"><strong>${countFor('photo')}</strong><span>Jaarfoto’s</span></div>
   <div class="jb-number"><strong>${countFor('video')}</strong><span>Jaarfilmpjes</span></div></div>
+  ${goalHtml()}
   ${!isYearAvailable()?`<div class="jb-notice">${year} begint op 1 januari ${year}. Je kunt nu alvast rondkijken; afvinken kan zodra het jaar begonnen is.</div>`:''}
   ${!user?'<div class="jb-notice">Je jaarlijst staat alleen in deze browser. Maak via <strong>Instellingen</strong> een account om deze online op te slaan. Voor jaarfoto’s en -video’s is inloggen nodig.</div>':''}
-  ${user&&Object.keys(guestData(year)).length?`<button class="jb-secondary jb-year-import" id="jb-import">Importeer mijn lokale jaarlijst (${Object.keys(guestData(year)).length} soorten)</button>`:''}
+  ${user&&(Object.keys(guestData(year)).length || guestGoal(year))?`<button class="jb-secondary jb-year-import" id="jb-import">Importeer mijn lokale jaargegevens${Object.keys(guestData(year)).length?` (${Object.keys(guestData(year)).length} soorten)`:''}</button>`:''}
   ${notice?`<div class="jb-notice ${error?'error':''}" role="status">${esc(notice)}</div>`:''}
   ${loading?'<p class="jb-muted">Jaargegevens laden…</p>':''}
   ${tabsHtml()}
@@ -367,6 +437,12 @@ async function hydrateMedia(){
   }
 }
 function menuSync(){
+  // Alle pagina's van de bestaande hoofdapp hebben dezelfde kleine ondertitel.
+  // Dit verandert alleen zichtbare tekst, niet de app.js-code of opslag.
+  document.querySelectorAll('#app .eyebrow').forEach(el=>{
+    if(el.textContent.trim().toLocaleLowerCase('nl')==='mijn persoonlijke natuurdagboek')
+      el.textContent='Mijn vogelboek';
+  });
   const active=location.hash.startsWith('#jaarlijst');
   document.body.classList.toggle('jb-page',active);
   const main=document.querySelector('#app .main');
@@ -482,7 +558,7 @@ async function saveDetail(form){
 
 // Events voor alleen de nieuwe UI; app.js hoeft geen nieuwe route te kennen.
 document.addEventListener('click',async e=>{
-  const b=e.target.closest('[data-jb-open],[data-jb-tab],[data-jb-detail],[data-jb-close],[data-jb-uncheck],[data-jb-delete-media],#jb-import');
+  const b=e.target.closest('[data-jb-open],[data-jb-tab],[data-jb-detail],[data-jb-close],[data-jb-uncheck],[data-jb-delete-media],[data-jb-remove-goal],#jb-import');
   if(!b)return;
   e.preventDefault();e.stopPropagation();
   try{
@@ -492,6 +568,11 @@ document.addEventListener('click',async e=>{
     else if(b.hasAttribute('data-jb-close')){document.getElementById('jb-dialog')?.close();liveDialogSpecies=null;}
     else if(b.dataset.jbUncheck){await saveSighting(b.dataset.jbUncheck,false);document.getElementById('jb-dialog')?.close();liveDialogSpecies=null;}
     else if(b.dataset.jbDeleteMedia)await deleteMedia(b.dataset.jbDeleteMedia);
+    else if(b.hasAttribute('data-jb-remove-goal')){
+      if(confirm(`Wil je het jaardoel voor ${year} verwijderen? Je waarnemingen blijven bestaan.`)){
+        await saveGoal(null);report('Jaardoel verwijderd; je vogels blijven bewaard.');
+      }
+    }
     else if(b.id==='jb-import')await importGuest();
   }catch(x){report(x.message||String(x),true);}
 });
@@ -517,6 +598,17 @@ document.addEventListener('input',e=>{
   target?.focus();target?.setSelectionRange(pos,pos);
 });
 document.addEventListener('submit',async e=>{
+  if(e.target.id==='jb-goal-form'){
+    e.preventDefault();e.stopPropagation();
+    const raw=e.target.elements.target.value.trim();
+    const target=Number(raw);
+    try{
+      if(!/^\d+$/.test(raw))throw Error('Vul een heel aantal vogelsoorten in.');
+      await saveGoal(target);
+      report(`Jaardoel voor ${year} opgeslagen.`);
+    }catch(x){report(x.message||String(x),true);}
+    return;
+  }
   if(e.target.id!=='jb-detail-form')return;
   e.preventDefault();e.stopPropagation();
   await saveDetail(e.target);
