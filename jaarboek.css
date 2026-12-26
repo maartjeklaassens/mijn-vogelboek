@@ -1,0 +1,66 @@
+/* Jaarlijst: geïsoleerde stijl, geen bestaande pagina-elementen overschrijven. */
+body.jb-page .main > :not(#jb-root){display:none!important}
+#jb-root{color:#4a2b33;font-family:Inter,system-ui,sans-serif;line-height:1.45}
+#jb-root *{box-sizing:border-box}
+#jb-root .jb-heading{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:14px;margin:0 0 23px}
+#jb-root h1{font:400 clamp(34px,4vw,48px) Georgia,serif;margin:0 0 6px}
+#jb-root h2{font:400 27px Georgia,serif;margin:0 0 14px}
+#jb-root .jb-muted{color:#866b74;font-size:13px}
+#jb-root .jb-year{padding:10px 12px;border:1px solid #e8cfd8;border-radius:12px;background:#fff;color:#5a3541;font-weight:650}
+#jb-root .jb-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:12px 0 22px}
+#jb-root .jb-number{background:#fff;border:1px solid #f0dce3;padding:17px;border-radius:15px}
+#jb-root .jb-number strong{display:block;color:#c25977;font:400 32px Georgia,serif}
+#jb-root .jb-number span{font-size:12px;color:#886c75}
+#jb-root .jb-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:15px 0 19px}
+#jb-root .jb-tab{border:1px solid #eed9e1;background:#fff;color:#7a4357;border-radius:999px;padding:10px 16px;font-weight:650}
+#jb-root .jb-tab[aria-selected="true"]{background:#c25977;color:#fff;border-color:#c25977}
+#jb-root .jb-tools{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:17px}
+#jb-root .jb-search{width:min(360px,100%);border:1px solid #e8cfd8;padding:11px 13px;border-radius:11px;background:#fff}
+#jb-root .jb-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
+#jb-root .jb-bird{display:flex;align-items:center;gap:10px;padding:13px;border:1px solid #f0dfe5;border-radius:13px;background:#fff;min-width:0}
+#jb-root .jb-bird.is-checked{background:#fff8fa;border-color:#e2afc1}
+#jb-root .jb-bird input[type="checkbox"]{accent-color:#c25977;width:19px;height:19px;flex-shrink:0}
+#jb-root .jb-bird-title{flex:1;min-width:0}
+#jb-root .jb-bird-title strong{display:block;font-size:13px}
+#jb-root .jb-bird-title small{display:block;color:#947c84;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#jb-root .jb-mini{font-size:12px;color:#a3425e;border:0;background:transparent;padding:5px;font-weight:700;white-space:nowrap}
+#jb-root .jb-gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:18px}
+#jb-root .jb-tile{background:white;border:1px solid #f0dfe5;border-radius:14px;overflow:hidden;position:relative}
+#jb-root .jb-tile img,#jb-root .jb-tile video{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;background:#f6e8ed}
+#jb-root .jb-tile-info{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:11px 12px}
+#jb-root .jb-tile-info strong{font-size:13px;overflow:hidden;text-overflow:ellipsis}
+#jb-root .jb-placeholder{padding:35px 20px;text-align:center;border:1px dashed #e6cad5;border-radius:15px;color:#92737f}
+#jb-root .jb-notice{margin:12px 0;padding:13px;background:#fff5f8;border:1px solid #ecd7e0;border-radius:12px;font-size:13px}
+#jb-root .jb-notice.error{border-color:#d98989;color:#8f3131;background:#fff5f5}
+#jb-root .jb-action{border:0;border-radius:11px;background:#c25977;color:#fff;padding:10px 13px;font-weight:650}
+#jb-root .jb-action:disabled{opacity:.5}
+#jb-root .jb-secondary{border:1px solid #ebcdd7;border-radius:11px;background:white;color:#7a4357;padding:9px 12px}
+#jb-root .jb-quiet{font-size:12px;color:#a2808d;margin:15px 0}
+#jb-root .jb-year-import{margin:0 0 20px}
+.jb-nav-item{display:flex!important;align-items:center;gap:12px}
+.jb-nav-item.active{background:#a3425e!important;color:#fff!important}
+.jb-nav-icon{width:20px;display:inline-flex;justify-content:center;align-items:center}
+#jb-dialog{border:0;border-radius:18px;padding:0;width:min(560px,calc(100% - 25px));max-height:88vh;overflow:auto;box-shadow:0 30px 90px #0004;color:#4a2b33}
+#jb-dialog::backdrop{background:#2b151d9c}
+#jb-dialog .jb-dialog-inner{padding:25px}
+#jb-dialog h2{font:400 29px Georgia,serif;margin:0 0 5px}
+#jb-dialog .jb-field{display:grid;gap:6px;margin:12px 0;font-size:13px;font-weight:650}
+#jb-dialog .jb-field input{padding:11px;border:1px solid #e5c7d2;border-radius:10px;font:inherit;width:100%}
+#jb-dialog .jb-actions{display:flex;flex-wrap:wrap;gap:9px;justify-content:flex-end;margin-top:18px}
+#jb-dialog button{cursor:pointer}
+#jb-dialog .jb-action{border:0;border-radius:10px;background:#c25977;color:#fff;padding:10px 14px}
+#jb-dialog .jb-secondary{border:1px solid #ebcdd7;border-radius:10px;background:white;color:#7a4357;padding:10px 14px}
+#jb-dialog .jb-existing{display:grid;gap:8px;margin:12px 0}
+#jb-dialog .jb-existing-row{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:12px;border-bottom:1px solid #f2e2e8;padding:8px 0}
+#jb-dialog .jb-upload-state{font-size:12px;color:#986179;min-height:18px}
+.jb-modal-toggle{margin:12px 0;padding:12px;border:1px solid #edd0db;border-radius:12px;background:#fff7fa;font-size:13px}
+.jb-modal-toggle label{display:flex;align-items:center;gap:9px;cursor:pointer}
+.jb-modal-toggle input{width:18px;height:18px;accent-color:#c25977}
+@media(max-width:600px){#jb-root .jb-stats{gap:7px}#jb-root .jb-number{padding:11px}#jb-root .jb-number strong{font-size:26px}#jb-root .jb-list{grid-template-columns:1fr}#jb-root .jb-gallery{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}}
+
+/* Jaarfilmpjes via de bestaande GitHub-videolinkwerkwijze. */
+#jb-dialog .jb-field textarea{padding:11px;border:1px solid #e5c7d2;border-radius:10px;font:inherit;width:100%;min-height:84px;resize:vertical;color:#4a2b33}
+#jb-dialog .jb-video-help{margin:8px 0 14px;font-size:12px;line-height:1.55;color:#866b74}
+#jb-dialog .jb-video-help summary{cursor:pointer;color:#a3425e;font-weight:650}
+#jb-dialog .jb-video-help ol{padding-left:20px}
+#jb-root .jb-open-github{display:block;padding:7px 10px 9px;color:#a3425e;font-size:11px;text-align:right}
