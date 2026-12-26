@@ -280,15 +280,39 @@ function yearOptions(){
   return Array.from({length:max-2024},(_,i)=>2025+i).reverse()
     .map(y=>`<option value="${y}" ${y===year?'selected':''}>${y}</option>`).join('');
 }
+// Dezelfde vogelkaart voor de bestaande zoeklijst en de nieuwe, aparte jaarlijst.
+function yearBirdRow(s,sight){
+  const checked=sight.has(s.id);
+  return `<div class="jb-bird ${checked?'is-checked':''}">
+  <input type="checkbox" data-jb-check="${esc(s.id)}" aria-label="Voeg ${esc(s.name)} toe aan mijn jaarlijst" ${checked?'checked':''} ${!isYearAvailable()?'disabled':''}>
+  <div class="jb-bird-title"><strong>${esc(s.name)}</strong><small>${esc(s.scientific)}</small></div>
+  <button type="button" class="jb-mini" data-jb-detail="${esc(s.id)}">${checked?'Details · media':'Details'}</button>
+  </div>`;
+}
 function yearListHtml(){
   const sight=getSightings();
-  const birds=SPECIES.filter(s=>(`${s.name} ${s.scientific} ${s.group}`).toLowerCase().includes(search.toLowerCase()));
-  return `<div class="jb-tools"><input class="jb-search" id="jb-search" value="${esc(search)}" placeholder="Zoek een vogel of vogelgroep" aria-label="Zoek vogels"></div>
-  <div class="jb-list">${birds.map(s=>`<div class="jb-bird ${sight.has(s.id)?'is-checked':''}">
-  <input type="checkbox" data-jb-check="${esc(s.id)}" aria-label="Voeg ${esc(s.name)} toe aan mijn jaarlijst" ${sight.has(s.id)?'checked':''} ${!isYearAvailable()?'disabled':''}>
-  <div class="jb-bird-title"><strong>${esc(s.name)}</strong><small>${esc(s.scientific)}</small></div>
-  <button type="button" class="jb-mini" data-jb-detail="${esc(s.id)}">${sight.has(s.id)?'Details · media':'Details'}</button>
-  </div>`).join('')}</div>`;
+  // Het bovenste gedeelte laat alleen de waarnemingen uit het geselecteerde jaar zien.
+  // De originele zoekfunctie eronder blijft ALLE vogelsoorten doorzoeken.
+  const seenBirds=SPECIES.filter(s=>sight.has(s.id))
+    .sort((a,b)=>a.name.localeCompare(b.name,'nl'));
+  const query=search.trim().toLocaleLowerCase('nl');
+  const birds=SPECIES.filter(s=>(`${s.name} ${s.scientific} ${s.group}`).toLocaleLowerCase('nl').includes(query));
+  return `<section class="jb-year-section" aria-labelledby="jb-seen-heading">
+    <div class="jb-year-section-heading">
+      <h2 id="jb-seen-heading">Al gezien in ${year}</h2>
+      <span class="jb-year-section-count">${seenBirds.length} ${seenBirds.length===1?'soort':'soorten'}</span>
+    </div>
+    ${seenBirds.length
+      ? `<div class="jb-list">${seenBirds.map(s=>yearBirdRow(s,sight)).join('')}</div>`
+      : `<div class="jb-placeholder">Je hebt nog geen vogels aan je jaarlijst voor ${year} toegevoegd.</div>`}
+  </section>
+  <section class="jb-year-section jb-search-section" aria-labelledby="jb-add-heading">
+    <div class="jb-year-section-heading"><h2 id="jb-add-heading">Vogels zoeken en toevoegen</h2></div>
+    <div class="jb-tools"><input class="jb-search" id="jb-search" value="${esc(search)}" placeholder="Zoek een vogel of vogelgroep" aria-label="Zoek vogels"></div>
+    ${birds.length
+      ? `<div class="jb-list">${birds.map(s=>yearBirdRow(s,sight)).join('')}</div>`
+      : `<div class="jb-placeholder">Geen vogels gevonden voor deze zoekopdracht.</div>`}
+  </section>`;
 }
 function galleryHtml(kind){
   if(!user)return '<div class="jb-placeholder">Meld je aan bij Instellingen om jaarfoto’s en jaarfilmpjes online te bewaren.</div>';
@@ -350,7 +374,7 @@ function menuSync(){
   for(const nav of [document.querySelector('#app .nav'), document.querySelector('#app .mobile-nav')]){
     if(!nav||nav.querySelector('[data-jb-open]'))continue;
     const b=document.createElement('button');b.type='button';b.dataset.jbOpen='true';
-    b.className='jb-nav-item';b.innerHTML=`<span class="jb-nav-icon">📅</span><span>Jaarlijst</span>`;
+    b.className='jb-nav-item';b.innerHTML=`<span class="jb-nav-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path fill-rule="evenodd" d="M5 5h14a3 3 0 0 1 3 3v11a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3Zm-1 5v1h16v-1H4Zm3 3v3h3v-3H7Zm5 0v3h3v-3h-3Z"/><path d="M7 2a1.25 1.25 0 0 1 1.25 1.25V7H5.75V3.25A1.25 1.25 0 0 1 7 2Zm10 0a1.25 1.25 0 0 1 1.25 1.25V7h-2.5V3.25A1.25 1.25 0 0 1 17 2Z"/></svg></span><span>Jaarlijst</span>`;
     nav.appendChild(b);
   }
   document.querySelectorAll('[data-jb-open]').forEach(x=>x.classList.toggle('active',active));

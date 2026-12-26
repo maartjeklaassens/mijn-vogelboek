@@ -64,3 +64,13 @@ body.jb-page .main > :not(#jb-root){display:none!important}
 #jb-dialog .jb-video-help summary{cursor:pointer;color:#a3425e;font-weight:650}
 #jb-dialog .jb-video-help ol{padding-left:20px}
 #jb-root .jb-open-github{display:block;padding:7px 10px 9px;color:#a3425e;font-size:11px;text-align:right}
+
+/* Jaarlijst: reeds geziene soorten eerst, zoeklijst eronder. */
+#jb-root .jb-year-section{margin:0}
+#jb-root .jb-year-section + .jb-year-section{margin-top:30px;padding-top:26px;border-top:1px solid #f0dfe5}
+#jb-root .jb-year-section-heading{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+#jb-root .jb-year-section-heading h2{margin:0;font:400 clamp(22px,3vw,27px) Georgia,serif}
+#jb-root .jb-year-section-count{font:650 12px Inter,system-ui,sans-serif;color:#a3425e;background:#f9edf1;border-radius:20px;padding:5px 11px}
+#jb-root .jb-search-section .jb-tools{margin-bottom:15px}
+/* Kalender-silhouet volgt via currentColor automatisch de witte menu-iconen. */
+.jb-nav-icon svg{display:block;width:18px;height:18px;fill:currentColor}
