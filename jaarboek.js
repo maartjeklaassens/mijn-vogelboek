@@ -378,15 +378,23 @@ function galleryHtml(kind){
 function goalHtml(){
   const target=getGoal(), count=getSightings().size;
   const pct=goalPercent(count,target);
-  return `<section class="jb-goal" aria-label="Persoonlijk jaardoel">
-    <div class="jb-goal-left"><span class="jb-goal-kicker">Jaardoel ${year}</span>
+  return `<section class="jb-goal" aria-label="Persoonlijk jaardoel voor ${year}">
+    <div class="jb-goal-main">
+      <div class="jb-goal-header">
+        <div>
+          <h2 class="jb-goal-title">Jaardoel ${year}</h2>
+          <p class="jb-goal-hint">${target
+            ? `${count} van ${target} soorten gezien`
+            : 'Hoeveel vogelsoorten wil je dit jaar zien?'}</p>
+        </div>
+        ${target?`<span class="jb-goal-percent" aria-label="${pct} procent van je jaardoel behaald">${pct}%</span>`:''}
+      </div>
       ${target
-        ? `<div class="jb-goal-score"><strong>${count} / ${target}</strong> soorten <span class="jb-goal-pct">${pct}%</span></div>
-           <div class="jb-goal-track" role="progressbar" aria-label="Voortgang jaardoel" aria-valuemin="0" aria-valuemax="${target}" aria-valuenow="${Math.min(count,target)}"><span style="width:${Math.min(100,pct)}%"></span></div>`
-        : `<p class="jb-goal-hint">Stel een doel in voor hoeveel vogelsoorten je dit jaar wilt zien.</p>`}
+        ? `<div class="jb-goal-track" role="progressbar" aria-label="Voortgang jaardoel" aria-valuemin="0" aria-valuemax="${target}" aria-valuenow="${Math.min(count,target)}"><span style="width:${Math.min(100,pct)}%"></span></div>`
+        : `<div class="jb-goal-track jb-goal-track-empty" aria-hidden="true"><span style="width:0%"></span></div>`}
     </div>
     <form class="jb-goal-form" id="jb-goal-form">
-      <label for="jb-goal-input">Doel (soorten)</label>
+      <label for="jb-goal-input">Doel in soorten</label>
       <div class="jb-goal-controls"><input id="jb-goal-input" name="target" inputmode="numeric" type="number" min="1" max="${SPECIES.length}" step="1" placeholder="Bijv. 150" value="${target??''}" required>
       <button class="jb-secondary" type="submit">${target?'Wijzig':'Instellen'}</button>
       ${target?'<button class="jb-goal-delete" type="button" data-jb-remove-goal aria-label="Jaardoel verwijderen">×</button>':''}</div>
@@ -395,11 +403,11 @@ function goalHtml(){
 }
 function mainHtml(){
   const sightings=getSightings();
-  return `<div class="jb-heading"><div><h1>Mijn jaarlijst</h1><div class="jb-muted">Jouw vogels, foto's en filmpjes van ${year}. Los van je levenslijst.</div></div>
-  <label class="jb-muted">Jaar <select class="jb-year" id="jb-year">${yearOptions()}</select></label></div>
-  <div class="jb-stats"><div class="jb-number"><strong>${sightings.size}</strong><span>Soorten gezien</span></div>
-  <div class="jb-number"><strong>${countFor('photo')}</strong><span>Jaarfoto’s</span></div>
-  <div class="jb-number"><strong>${countFor('video')}</strong><span>Jaarfilmpjes</span></div></div>
+  return `<div class="jb-heading top"><div><div class="eyebrow">Mijn vogelboek</div><h1>Mijn jaarlijst</h1><div class="muted jb-subtitle">Jouw vogels, foto's en filmpjes van ${year}.</div></div>
+  <label class="jb-year-label">Jaar <select class="jb-year" id="jb-year">${yearOptions()}</select></label></div>
+  <div class="stats jb-stats"><div class="stat jb-number"><span>Soorten gezien</span><b>${sightings.size}</b></div>
+  <div class="stat jb-number"><span>Jaarfoto’s</span><b>${countFor('photo')}</b></div>
+  <div class="stat jb-number"><span>Jaarfilmpjes</span><b>${countFor('video')}</b></div></div>
   ${goalHtml()}
   ${!isYearAvailable()?`<div class="jb-notice">${year} begint op 1 januari ${year}. Je kunt nu alvast rondkijken; afvinken kan zodra het jaar begonnen is.</div>`:''}
   ${!user?'<div class="jb-notice">Je jaarlijst staat alleen in deze browser. Maak via <strong>Instellingen</strong> een account om deze online op te slaan. Voor jaarfoto’s en -video’s is inloggen nodig.</div>':''}

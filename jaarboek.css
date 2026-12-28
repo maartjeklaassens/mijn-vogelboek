@@ -2,15 +2,18 @@
 body.jb-page .main > :not(#jb-root){display:none!important}
 #jb-root{color:#4a2b33;font-family:Inter,system-ui,sans-serif;line-height:1.45}
 #jb-root *{box-sizing:border-box}
-#jb-root .jb-heading{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:14px;margin:0 0 23px}
-#jb-root h1{font:400 clamp(34px,4vw,48px) Georgia,serif;margin:0 0 6px}
-#jb-root h2{font:400 27px Georgia,serif;margin:0 0 14px}
+/* Zelfde paginakop en kaartjes als Overzicht en Statistieken. */
+#jb-root .jb-heading{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin:0 0 29px}
+#jb-root .jb-heading h1{font:normal clamp(34px,4vw,52px) Georgia,serif;letter-spacing:-1.8px;margin:7px 0 10px}
+#jb-root h2{font:normal 28px Georgia,serif;margin:0 0 15px}
+#jb-root .jb-subtitle{color:#8f747d;font-size:16px;line-height:1.55}
 #jb-root .jb-muted{color:#866b74;font-size:13px}
+#jb-root .jb-year-label{display:flex;align-items:center;gap:10px;color:#8f747d;font-size:13px}
 #jb-root .jb-year{padding:10px 12px;border:1px solid #e8cfd8;border-radius:12px;background:#fff;color:#5a3541;font-weight:650}
-#jb-root .jb-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:12px 0 22px}
-#jb-root .jb-number{background:#fff;border:1px solid #f0dce3;padding:17px;border-radius:15px}
-#jb-root .jb-number strong{display:block;color:#c25977;font:400 32px Georgia,serif}
-#jb-root .jb-number span{font-size:12px;color:#886c75}
+#jb-root .jb-stats.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px;margin:22px 0 18px}
+#jb-root .jb-number.stat{background:#fff;border:1px solid #f2e1e6;border-radius:16px;padding:21px}
+#jb-root .jb-number.stat span{font-size:13px;color:#8f747d}
+#jb-root .jb-number.stat b{display:block;font:normal 34px Georgia,serif;color:#4a2b33;margin:8px 0 3px}
 #jb-root .jb-tabs{display:flex;gap:8px;flex-wrap:wrap;margin:15px 0 19px}
 #jb-root .jb-tab{border:1px solid #eed9e1;background:#fff;color:#7a4357;border-radius:999px;padding:10px 16px;font-weight:650}
 #jb-root .jb-tab[aria-selected="true"]{background:#c25977;color:#fff;border-color:#c25977}
@@ -56,7 +59,7 @@ body.jb-page .main > :not(#jb-root){display:none!important}
 .jb-modal-toggle{margin:12px 0;padding:12px;border:1px solid #edd0db;border-radius:12px;background:#fff7fa;font-size:13px}
 .jb-modal-toggle label{display:flex;align-items:center;gap:9px;cursor:pointer}
 .jb-modal-toggle input{width:18px;height:18px;accent-color:#c25977}
-@media(max-width:600px){#jb-root .jb-stats{gap:7px}#jb-root .jb-number{padding:11px}#jb-root .jb-number strong{font-size:26px}#jb-root .jb-list{grid-template-columns:1fr}#jb-root .jb-gallery{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}}
+@media(max-width:600px){#jb-root .jb-stats.stats{gap:10px}#jb-root .jb-number.stat{padding:14px}#jb-root .jb-number.stat b{font-size:28px}#jb-root .jb-list{grid-template-columns:1fr}#jb-root .jb-gallery{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}}
 
 /* Jaarfilmpjes via de bestaande GitHub-videolinkwerkwijze. */
 #jb-dialog .jb-field textarea{padding:11px;border:1px solid #e5c7d2;border-radius:10px;font:inherit;width:100%;min-height:84px;resize:vertical;color:#4a2b33}
@@ -75,21 +78,22 @@ body.jb-page .main > :not(#jb-root){display:none!important}
 /* Kalender-silhouet volgt via currentColor automatisch de witte menu-iconen. */
 .jb-nav-icon svg{display:block;width:18px;height:18px;fill:currentColor}
 
-/* Compact jaardoel: bewust rustiger dan de grote statistiekkaarten. */
-#jb-root .jb-goal{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;border:1px solid #f0dfe5;border-radius:13px;background:#fff;padding:13px 15px;margin:-7px 0 22px}
-#jb-root .jb-goal-left{flex:1 1 190px;min-width:0}
-#jb-root .jb-goal-kicker{display:block;color:#9d6077;font-size:11px;font-weight:700;letter-spacing:.025em}
-#jb-root .jb-goal-score{font-size:12px;color:#846672;margin:4px 0 6px}
-#jb-root .jb-goal-score strong{font-size:15px;color:#4a2b33}
-#jb-root .jb-goal-pct{font-size:12px;color:#a3425e;font-weight:750;margin-left:8px}
-#jb-root .jb-goal-track{max-width:330px;height:7px;background:#f5e1e8;border-radius:999px;overflow:hidden}
+/* Jaardoel in dezelfde rustige, witte kaartstijl als de statistieken. */
+#jb-root .jb-goal{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:24px;align-items:center;background:#fff;border:1px solid #f2e1e6;border-radius:16px;padding:21px;margin:0 0 30px}
+#jb-root .jb-goal-main{min-width:0}
+#jb-root .jb-goal-header{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+#jb-root .jb-goal-title{font:normal 23px/1.2 Georgia,serif;letter-spacing:-.4px;margin:0}
+#jb-root .jb-goal-hint{margin:7px 0 14px;font-size:13px;line-height:1.45;color:#8f747d}
+#jb-root .jb-goal-percent{color:#c25977;font:normal 29px/1 Georgia,serif;letter-spacing:-.7px;white-space:nowrap}
+#jb-root .jb-goal-track{width:100%;height:9px;background:#f5e1e8;border-radius:999px;overflow:hidden}
 #jb-root .jb-goal-track span{height:100%;display:block;background:#c25977;border-radius:inherit;transition:width .32s ease}
-#jb-root .jb-goal-hint{margin:5px 0 0;color:#866b74;font-size:12px}
-#jb-root .jb-goal-form{display:grid;gap:5px;flex:0 1 auto}
-#jb-root .jb-goal-form label{font-size:11px;color:#876b77}
+#jb-root .jb-goal-form{display:grid;gap:8px;padding-left:22px;border-left:1px solid #f2e1e6;min-width:225px}
+#jb-root .jb-goal-form label{font-size:12px;color:#8f747d}
 #jb-root .jb-goal-controls{display:flex;align-items:center;gap:7px}
-#jb-root .jb-goal-controls input{font:inherit;font-size:13px;width:100px;border:1px solid #e8cfd8;border-radius:9px;padding:8px;background:#fff;color:#4a2b33}
-#jb-root .jb-goal-controls .jb-secondary{padding:8px 11px;font-size:12px;white-space:nowrap}
-#jb-root .jb-goal-delete{border:0;background:#f8e9ee;color:#8f4d65;width:30px;height:32px;border-radius:8px;font-size:21px}
-@media(max-width:600px){#jb-root .jb-goal{align-items:flex-start}#jb-root .jb-goal-form{width:100%}#jb-root .jb-goal-controls input{flex:1;min-width:0}}
+#jb-root .jb-goal-controls input{font:inherit;font-size:13px;width:86px;min-width:0;border:1px solid #ebd3dc;border-radius:10px;padding:10px;background:#fff;color:#4a2b33}
+#jb-root .jb-goal-controls .jb-secondary{padding:10px 12px;font-size:12px;white-space:nowrap}
+#jb-root .jb-goal-delete{border:0;background:#f8e9ee;color:#8f4d65;width:33px;height:36px;border-radius:9px;font-size:21px}
+@media(max-width:950px){#jb-root .jb-stats.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:700px){#jb-root .jb-goal{grid-template-columns:1fr;gap:16px}#jb-root .jb-goal-form{min-width:0;padding:16px 0 0;border-left:0;border-top:1px solid #f2e1e6}#jb-root .jb-goal-controls input{width:110px}}
+@media(max-width:400px){#jb-root .jb-heading{align-items:flex-start}#jb-root .jb-year-label{width:100%}#jb-root .jb-goal-controls input{flex:1}}
 @media(prefers-reduced-motion:reduce){#jb-root .jb-goal-track span{transition:none}}
