@@ -443,7 +443,7 @@ function card(s){
         ? `<img src="${esc(src)}" alt="Eigen foto van ${esc(s.name)}" loading="lazy">`
         : `<div class="sticker-stage">${birdSticker(s,82,'hero-sticker')}</div>`;
 
-    return `<div data-species-card="${esc(s.id)}" class="bird-card ${src?'with-photo-sticker':''}"><div class="bird-top ${src?'has-own-photo':'has-sticker'}">${topVisual}${isVid?vidBadge():''}<div class="flag">${e?.seen?'✓ Gezien':'○ Niet gezien'}</div></div><div class="bird-info ${src?'bird-info-with-card-sticker':''}"><b>${esc(s.name)}</b><small>${esc(s.scientific)}</small><div class="counter" style="margin-top:8px">${esc(s.group)} · ${esc(s.rarity)} · ${src?(isVid?'filmpje + sticker':'foto + sticker'):'sticker'}</div></div>${src?cardStickerOverlay(s,68):''}${bottomBtns}</div>`;
+    return `<div data-species-card="${esc(s.id)}" class="bird-card ${src?'with-photo-sticker':''}"><div class="bird-top ${src?'has-own-photo':'has-sticker'}">${topVisual}${isVid?vidBadge():''}<div class="flag">${e?.seen?'✓ Gezien':'○ Niet gezien'}</div></div><div class="bird-info ${src?'bird-info-with-card-sticker':''}"><b>${esc(s.name)}</b><small>${esc(s.scientific)}</small><div class="counter" style="margin-top:8px">${esc(s.group)} · ${esc(s.rarity)} </div></div>${src?cardStickerOverlay(s,68):''}${bottomBtns}</div>`;
 }
 
 function stampCard(s){const e=entries[s.id],src=vsrc(s.id),vid=!!(e&&e.videoUrl&&!hasPh(e));
