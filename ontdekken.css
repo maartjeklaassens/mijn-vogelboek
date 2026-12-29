@@ -1,21 +1,93 @@
-/* Mijn Vogelboek — Ontdekken en persoonlijke zoeklijsten.
-   Alleen nieuwe klassen: geen wijziging aan bestaande pagina's. */
-.discovery-intro { margin: 28px 0 15px; }
-.discovery-intro h2 { margin: 0 0 5px; }
-.discovery-intro .sectionlead { margin: 0; }
-.wishlists .panel { border-color: #e9c3cf; background: #fffafc; }
-.wishlists .panel-header h2, .discovery-candidates .panel-header h2 { font-size: clamp(20px, 2.4vw, 26px); line-height: 1.2; margin-bottom: 0; }
-.wish-row { min-width: 0; }
-.wish-row > .thumb { width: 48px; height: 48px; flex: 0 0 48px; }
-.wish-row-description { min-width: 0; flex: 1; overflow-wrap: anywhere; }
-.wish-row-description > b { font-size: 13px; }
-.wish-row-actions { margin-left: auto; display: flex; flex-direction: column; align-items: flex-end; justify-content: center; gap: 7px; flex: 0 0 auto; }
-.wish-row-actions button { margin: 0; }
-.wish-toggle { background: #f7e7ed; color: #8d3e56; border: 1px solid #e8c5d0; border-radius: 20px; font-size: 11px; font-weight: 700; padding: 6px 9px; white-space: nowrap; }
-.wish-toggle:hover { background: #f2d6e0; }
-.wish-toggle.is-selected { background: #c25977; border-color: #c25977; color: #fff; }
-.wish-toggle:focus-visible, .wish-preview-link:focus-visible { outline: 2px solid #a3425e; outline-offset: 3px; }
-.wish-row-actions .link { font-size: 11px; white-space: nowrap; }
+/* Mijn Vogelboek — Ontdekken: rustige persoonlijke zoeklijsten.
+   Beperkt tot Ontdekken en de zoeklijstsamenvatting op Overzicht. */
+.wishlists { margin-bottom: 20px; }
+.wishlists .wish-panel {
+  padding: 18px 20px;
+  border-color: #f0dce3;
+  background: #fff;
+}
+.wish-panel .panel-header { margin-bottom: 12px; }
+.wish-panel .panel-header h2,
+.discovery-candidates .panel-header h2 {
+  font-size: clamp(20px, 2.4vw, 26px);
+  line-height: 1.2;
+  margin: 0;
+}
+.wish-panel .pill { padding: 5px 9px; }
+.wish-selected-list { margin: 0 0 12px; }
+.wish-selected-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 0;
+  border-bottom: 1px solid #f5e8ed;
+}
+.wish-selected-name {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  border: none;
+  background: transparent;
+  color: #4a2b33;
+  font-size: 13px;
+  padding: 4px 0;
+}
+.wish-selected-name:hover { color: #a3425e; text-decoration: underline; }
+.wish-remove {
+  border: 0;
+  background: transparent;
+  color: #a57c88;
+  font-size: 19px;
+  line-height: 1;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+}
+.wish-remove:hover { background: #f7e7ed; color: #a3425e; }
+.wish-search-label {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: #8f747d;
+  margin: 10px 0 7px;
+}
+.wish-search-input {
+  padding: 10px 12px;
+  font-size: 13px;
+}
+.wish-search-results:empty { display: none; }
+.wish-search-suggestions {
+  border: 1px solid #f0dce3;
+  border-radius: 11px;
+  margin-top: 6px;
+  overflow: hidden;
+  max-height: 298px;
+  overflow-y: auto;
+}
+.wish-search-option {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  background: white;
+  border: 0;
+  border-bottom: 1px solid #f6edf0;
+  text-align: left;
+  color: #4a2b33;
+}
+.wish-search-option:last-child { border-bottom: 0; }
+.wish-search-option:hover { background: #fff5f8; }
+.wish-search-option b { display: block; font-size: 13px; font-weight: 600; }
+.wish-search-option small { display: block; color: #9c858d; font-size: 11px; font-style: italic; margin-top: 2px; }
+.wish-search-add { color: #c25977; font-size: 20px; line-height: 1; }
+.wish-search-empty,
+.wish-search-hint { color: #8f747d; font-size: 12px; margin: 8px 0 0; }
+.wish-remove:focus-visible,
+.wish-selected-name:focus-visible,
+.wish-search-option:focus-visible,
+.wish-preview-link:focus-visible { outline: 2px solid #a3425e; outline-offset: 2px; }
 .wish-preview { padding: 12px 0; border-bottom: 1px solid #f1e1e6; }
 .wish-preview-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
 .wish-preview-head strong { font-size: 14px; }
@@ -23,15 +95,12 @@
 .wish-preview-list { list-style: none; margin: 9px 0 4px; padding: 0; display: grid; gap: 5px; }
 .wish-preview-link { border: 0; padding: 0; background: transparent; color: #7a3c4f; text-align: left; font-size: 13px; cursor: pointer; }
 .wish-preview-link:hover { text-decoration: underline; }
-.wish-preview-empty { margin: 7px 0 0; font-size: 12px; }
 .wish-preview small { font-size: 11px; }
-.wishlist-dashboard-link { margin-top: 20px; }
+.wishlist-dashboard-link { margin-top: 8px; }
+.wish-preview + .wishlist-dashboard-link { margin-top: 20px; }
 @media (max-width: 1050px) {
   .discovery-candidates, .wishlists { grid-template-columns: 1fr; }
 }
 @media (max-width: 480px) {
-  .wish-row { gap: 8px; }
-  .wish-row > .thumb { width: 40px; height: 40px; flex-basis: 40px; }
-  .wish-row-actions { gap: 5px; }
-  .wish-toggle { font-size: 10px; padding: 5px 7px; }
+  .wishlists .wish-panel { padding: 16px; }
 }

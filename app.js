@@ -113,6 +113,8 @@ let wishes=readWishes(null);
 let wishOwner=null;
 let wishesSyncError='';
 const wishPending=new Set();
+// Tijdelijke zoektekst: wordt niet opgeslagen en verandert geen waarnemingen.
+const wishSearch={see:'',photo:''};
 function needsGoodPhoto(s){
     const e=entries[s.id];
     return !!e?.seen && (!hasPh(e)||!!e.proofPhoto);
@@ -524,28 +526,26 @@ function stat(label,value){return `<div class="stat"><span>${label}</span><b>${v
 function dashboard(){
     const seen=countSeen(),photos=countPhoto();
     const recent=species.filter(s=>entries[s.id]?.seen).slice(-5);
-    
+    const seeWishes=activeWishlist('see'),photoWishes=activeWishlist('photo');
+    // Zijn beide zoeklijsten leeg? Dan blijft alleen de vertrouwde roze knop over.
+    const previews=(seeWishes.length?wishPreview('Nog graag zien',seeWishes):'')+
+                   (photoWishes.length?wishPreview('Mooi fotograferen',photoWishes):'');
+
     return `<div class="top"><div><div class="eyebrow">Mijn vogelboek</div><h1>Welkom in je vogelboek</h1><div class="muted">Overzicht van al je waarnemingen en foto's.</div></div></div>
 ${collagePanelHtml(species,entries)}
 <div class="stats">${stat('Soorten gezien',seen)}${stat("Met eigen foto",photos)}${stat('Nog zonder foto',seen-photos)}</div>
-<div class="layout"><section class="panel"><div class="panel-header"><h2>Jouw waarnemingen</h2><button class="link" data-page="vogels">Alle vogels →</button></div>${recent.length?recent.map(s=>rowitem(s)).join(''):'<div class="empty">Nog geen waarnemingen.</div>'}</section><section class="panel"><h2>Op zoek naar...</h2><p class="sectionlead">De vogels die jij graag wilt zien of mooi op de foto wilt zetten.</p>${wishPreview('Nog graag zien',activeWishlist('see'))}${wishPreview('Mooi fotograferen',activeWishlist('photo'))}<button class="button wishlist-dashboard-link" data-page="ontdekken">Ga naar ontdekken</button></section></div>`;
+<div class="layout"><section class="panel"><div class="panel-header"><h2>Jouw waarnemingen</h2><button class="link" data-page="vogels">Alle vogels →</button></div>${recent.length?recent.map(s=>rowitem(s)).join(''):'<div class="empty">Nog geen waarnemingen.</div>'}</section><section class="panel"><h2>Op zoek naar...</h2>${previews}<button class="button wishlist-dashboard-link" data-page="ontdekken">Ga naar ontdekken</button></section></div>`;
 }
 
 function wishPreview(label, birds){
-    return `<div class="wish-preview"><div class="wish-preview-head"><strong>${esc(label)}</strong><span class="pill">${birds.length}</span></div>${birds.length?`<ul class="wish-preview-list">${birds.slice(0,4).map(s=>`<li><button class="wish-preview-link" data-edit="${esc(s.id)}">${esc(s.name)}</button></li>`).join('')}</ul>${birds.length>4?`<small class="muted">en nog ${birds.length-4} andere</small>`:''}`:'<p class="muted wish-preview-empty">Nog geen soorten gekozen.</p>'}</div>`;
+    return `<div class="wish-preview"><div class="wish-preview-head"><strong>${esc(label)}</strong><span class="pill">${birds.length}</span></div><ul class="wish-preview-list">${birds.slice(0,4).map(s=>`<li><button class="wish-preview-link" data-edit="${esc(s.id)}">${esc(s.name)}</button></li>`).join('')}</ul>${birds.length>4?`<small class="muted">en nog ${birds.length-4} andere</small>`:''}</div>`;
 }
-function rowitem(s, blur=false, wishType=''){
+function rowitem(s, blur=false){
     let e=entries[s.id],src=vsrc(s.id);
     let hwText = e?.date || e?.location ? `<br><span class="handwritten">${esc(e.date||'')} ${e.date&&e.location?',':''} ${esc(e.location||'')}</span>` : '';
-    let thumb = src 
+    let thumb = src
         ? `<img class="thumb ${blur?'wazig':''}" src="${esc(src)}" alt="${esc(s.name)}">`
         : `<div class="thumb ${blur?'wazig':''}" style="display:flex;align-items:center;justify-content:center;overflow:hidden">${birdSticker(s,28)}</div>`;
-
-    if(wishType&&WISH_TYPES.includes(wishType)){
-        const active=wishes[wishType].includes(String(s.id));
-        const label=active?'✓ Op mijn lijst':(wishType==='photo'?'＋ Fotowens':'＋ Wil ik zien');
-        return `<div class="rowitem wish-row">${thumb}<div class="wish-row-description"><b>${esc(s.name)}</b><br><span style="font-size:11px">${esc(s.group)} · ${esc(s.rarity)}</span>${hwText}</div><div class="wish-row-actions"><button type="button" class="wish-toggle ${active?'is-selected':''}" data-wish-type="${wishType}" data-wish-id="${esc(s.id)}" aria-pressed="${active}" title="${active?'Van zoeklijst verwijderen':'Toevoegen aan mijn zoeklijst'}">${label}</button><button type="button" class="link" data-edit="${esc(s.id)}">Details →</button></div></div>`;
-    }
     return `<div class="rowitem">${thumb}<div><b>${esc(s.name)}</b><br><span style="font-size:11px">${esc(s.group)} · ${esc(s.rarity)}</span>${hwText}</div><button class="link" data-edit="${esc(s.id)}">${canEdit?'Bewerk →':'Bekijk →'}</button></div>`;
 }
 
@@ -612,27 +612,51 @@ function fotos(){
     </div>`;
 }
 
+// Suggesties worden pas zichtbaar wanneer je iets typt: geen honderden extra knoppen.
+function searchWishCandidates(type){
+    const q=wishSearch[type].trim().normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('nl');
+    if(!q)return [];
+    const added=new Set(wishes[type]||[]);
+    return species.filter(s=>{
+        if(added.has(String(s.id)))return false;
+        if(type==='see'&&entries[s.id]?.seen)return false;
+        if(type==='photo'&&!needsGoodPhoto(s))return false;
+        return (s.name+' '+s.scientific).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('nl').includes(q);
+    }).sort((a,b)=>a.name.localeCompare(b.name,'nl'));
+}
+function wishSearchResults(type){
+    const q=wishSearch[type].trim();
+    if(!q)return '';
+    const matches=searchWishCandidates(type);
+    if(!matches.length)return `<p class="wish-search-empty">Geen passende vogels gevonden.</p>`;
+    return `<div class="wish-search-suggestions" role="group" aria-label="Zoekresultaten">
+      ${matches.slice(0,8).map(s=>`<button type="button" class="wish-search-option" data-wish-type="${type}" data-wish-id="${esc(s.id)}" aria-label="${esc(s.name)} toevoegen aan zoeklijst"><span><b>${esc(s.name)}</b><small>${esc(s.scientific)}</small></span><span class="wish-search-add" aria-hidden="true">＋</span></button>`).join('')}
+    </div>${matches.length>8?`<p class="wish-search-hint">${matches.length} resultaten. Typ meer letters om gerichter te zoeken.</p>`:''}`;
+}
+function wishPanel(type,title,birds){
+    return `<section class="panel wish-panel" aria-label="${esc(title)}">
+      <div class="panel-header"><h2>${esc(title)}</h2>${birds.length?`<span class="pill">${birds.length}</span>`:''}</div>
+      ${birds.length?`<div class="wish-selected-list">${birds.map(s=>`<div class="wish-selected-row"><button type="button" class="wish-selected-name" data-edit="${esc(s.id)}" title="Bekijk details">${esc(s.name)}</button><button type="button" class="wish-remove" data-wish-type="${type}" data-wish-id="${esc(s.id)}" aria-label="${esc(s.name)} van zoeklijst verwijderen" title="Verwijderen">×</button></div>`).join('')}</div>`:''}
+      <label class="wish-search-label" for="wish-search-${type}">Zoek een vogel om toe te voegen</label>
+      <input id="wish-search-${type}" class="input wish-search-input" type="search" data-wish-search="${type}" placeholder="Zoek op naam..." autocomplete="off" value="${esc(wishSearch[type])}">
+      <div class="wish-search-results" data-wish-results="${type}" aria-live="polite">${wishSearchResults(type)}</div>
+    </section>`;
+}
 function ontdekken(){
-    // Geen slice(0,15): alle soorten blijven doorlopend op de pagina zichtbaar.
+    // Alle soorten blijven zichtbaar in de twee gewone kolommen (geen slice(0,15)).
     const missing=species.filter(needsGoodPhoto);
     const unseen=species.filter(s=>!entries[s.id]?.seen);
-    const photoWishes=activeWishlist('photo');
-    const seeWishes=activeWishlist('see');
-    return `${header('Ontdekken','Stel je eigen zoeklijsten samen: vogels die je nog wilt zien of mooi wilt fotograferen.')}
+    return `${header('Ontdekken','Stel je eigen zoeklijsten samen.')}
       ${wishesSyncError?`<p class="notice error">Je zoeklijsten konden niet online worden gesynchroniseerd. De lokale kopie blijft op dit apparaat bewaard. Controleer of de aanvullende SQL is uitgevoerd.</p>`:''}
-      <div class="discovery-intro"><h2>Mijn zoeklijsten</h2><p class="sectionlead">Klik hieronder op ‘Wil ik zien’ of ‘Fotowens’ om een vogel te bewaren. Je kunt een soort ook weer van je lijst verwijderen.</p></div>
       <div class="grid2 wishlists" style="align-items:start">
-        <section class="panel"><div class="panel-header"><h2>Wil ik nog zien</h2><span class="pill">${seeWishes.length}</span></div>
-        ${seeWishes.length?seeWishes.map(s=>rowitem(s,false,'see')).join(''):'<p class="muted">Nog geen vogels op deze zoeklijst. Voeg hieronder een soort toe.</p>'}</section>
-        <section class="panel"><div class="panel-header"><h2>Mooi op de foto zetten</h2><span class="pill">${photoWishes.length}</span></div>
-        ${photoWishes.length?photoWishes.map(s=>rowitem(s,false,'photo')).join(''):'<p class="muted">Nog geen fotowensen. Voeg hieronder een soort toe.</p>'}</section>
+        ${wishPanel('see','Wil ik nog zien',activeWishlist('see'))}
+        ${wishPanel('photo','Mooi op de foto zetten',activeWishlist('photo'))}
       </div>
-      <div class="discovery-intro"><h2>Vogels voor je zoeklijsten</h2><p class="sectionlead">Alle soorten staan hieronder, zonder beperking tot de eerste 15. Vogels met alleen een bewijsfoto tellen ook mee als fotowens.</p></div>
       <div class="grid2 discovery-candidates" style="align-items:start">
-        <section class="panel"><div class="panel-header"><h2>Wel gezien, nog geen mooie foto</h2><span class="pill">${missing.length}</span></div>
-        ${missing.length?missing.map(s=>rowitem(s,false,'photo')).join(''):'<p class="muted">Je hebt van alle geziene vogels al een mooie foto.</p>'}</section>
+        <section class="panel"><div class="panel-header"><h2>Wel gezien, nog geen foto</h2><span class="pill">${missing.length}</span></div>
+        ${missing.length?missing.map(s=>rowitem(s)).join(''):'<p class="muted">Je hebt van alle geziene vogels al een foto of filmpje.</p>'}</section>
         <section class="panel"><div class="panel-header"><h2>Nog te ontdekken</h2><span class="pill">${unseen.length}</span></div>
-        ${unseen.length?unseen.map(s=>rowitem(s,false,'see')).join(''):'<p class="muted">Je hebt alle soorten al gezien!</p>'}</section>
+        ${unseen.length?unseen.map(s=>rowitem(s)).join(''):'<p class="muted">Je hebt alle soorten al gezien!</p>'}</section>
       </div>`;
 }
 
@@ -712,9 +736,23 @@ document.addEventListener('click',ev=>{
     const target=ev.target.closest('button[data-wish-type][data-wish-id]');
     if(!target)return;
     ev.preventDefault();
-    toggleWish(target.dataset.wishType,target.dataset.wishId);
+    const type=target.dataset.wishType,id=target.dataset.wishId;
+    // Na kiezen een leeg zoekveld, zodat een volgende soort eenvoudig is toe te voegen.
+    if(WISH_TYPES.includes(type)&&!wishes[type].includes(String(id)))wishSearch[type]='';
+    toggleWish(type,id);
 });
-document.addEventListener('input',e=>{if(e.target.id==='search'){let pos=e.target.selectionStart;term=e.target.value;render();const el=$('#search');el.focus();el.setSelectionRange(pos,pos)}});
+document.addEventListener('input',e=>{
+    if(e.target.id==='search'){
+        let pos=e.target.selectionStart;term=e.target.value;render();const el=$('#search');el.focus();el.setSelectionRange(pos,pos);
+    }else if(e.target.matches('input[data-wish-search]')){
+        // Alleen de suggesties vervangen: inputfocus en cursorpositie blijven staan.
+        const type=e.target.dataset.wishSearch;
+        if(!WISH_TYPES.includes(type))return;
+        wishSearch[type]=e.target.value;
+        const results=document.querySelector(`[data-wish-results="${type}"]`);
+        if(results)results.innerHTML=wishSearchResults(type);
+    }
+});
 document.addEventListener('change',async e=>{if(e.target.id==='group'){group=e.target.value;render()}else if(e.target.id==='rarity'){rarity=e.target.value;render()}else if(e.target.id==='filter'){filter=e.target.value;render()}else if(e.target.id==='sort'){sortBy=e.target.value;render()}else if(e.target.id==='seen'){$('#obsfields').style.opacity=e.target.checked?'1':'.45'}});
 document.addEventListener('submit',async ev=>{if(ev.target.id==='obsform'){ev.preventDefault();const f=ev.target;if(busy)return;busy=true;try{let justSeen = false; if(!f.elements.seen.checked){await removeEntry(modal)}else{const old=entries[modal]||{}; if(!old.seen) justSeen=true; await persist(modal,{...old,seen:true,date:f.elements.date.value,location:f.elements.location.value,proofPhoto:f.elements.proofPhoto.checked,videoUrl:f.elements.videoUrl.value},f.elements.photo.files[0]);await refreshPhoto(modal)}const savedSpeciesId=modal;modal=null;notify(lastSyncError?('Opgeslagen op dit apparaat. Online opslaan lukte niet: '+lastSyncError):(session?'Waarneming opgeslagen en gesynchroniseerd.':'Waarneming opgeslagen op dit apparaat.'),lastSyncError?'error':'success'); if(justSeen) celebrateSeen(savedSpeciesId);}catch(e){notify('Opslaan mislukt: '+e.message,'error')}finally{busy=false}}else if(ev.target.id==='loginform'){ev.preventDefault();const f=ev.target;const email=f.elements.email.value,password=f.elements.password.value;try{const result=await supabase.auth.signInWithPassword({email,password});if(result.error)throw result.error;notify('Je bent ingelogd.','success')}catch(e){notify(e.message,'error')}}});
 initCloud();
