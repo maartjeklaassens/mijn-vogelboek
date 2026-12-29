@@ -86,6 +86,102 @@ function celebrateSeen(id){
 let page=getHashPage(),term='',group='Alle groepen',rarity='Alle zeldzaamheden',filter='alle',sortBy='standaard',modal=null, busy=false, message='',msgType='notice';
 let species=seed.map((s,idx)=>({...s, idx, rarity:getRarity(s)}));
 let entries=(()=>{try{return JSON.parse(localStorage.getItem('vogelboek-entries')||'{}')}catch{return {}}})();
+
+// Persoonlijke zoeklijsten staan bewust los van de levenslijst en de jaarlijst.
+// Gastgegevens blijven op dit apparaat; accounts synchroniseren via Supabase.
+const WISH_KEY='vogelboek-zoeklijsten-v1';
+const WISH_TYPES=['see','photo'];
+const wishKey=uid=>WISH_KEY+':'+(uid||'anon');
+function emptyWishes(){return {see:[],photo:[]}}
+function cleanWishes(obj){
+    const result=emptyWishes();
+    const allowed=new Set(seed.map(s=>String(s.id)));
+    for(const type of WISH_TYPES){
+        if(!Array.isArray(obj?.[type]))continue;
+        result[type]=[...new Set(obj[type].map(String).filter(id=>allowed.has(id)))];
+    }
+    return result;
+}
+function readWishes(uid=null){
+    try{return cleanWishes(JSON.parse(localStorage.getItem(wishKey(uid))||'{}'))}
+    catch{return emptyWishes()}
+}
+function saveWishes(uid=null){
+    try{localStorage.setItem(wishKey(uid),JSON.stringify(wishes))}catch(e){console.warn('Zoeklijsten lokaal opslaan mislukt:',e)}
+}
+let wishes=readWishes(null);
+let wishOwner=null;
+let wishesSyncError='';
+const wishPending=new Set();
+function needsGoodPhoto(s){
+    const e=entries[s.id];
+    return !!e?.seen && (!hasPh(e)||!!e.proofPhoto);
+}
+function activeWishlist(type){
+    const ids=new Set(wishes[type]||[]);
+    return species.filter(s=>ids.has(String(s.id))&&(type==='see'?!entries[s.id]?.seen:needsGoodPhoto(s)))
+        .sort((a,b)=>a.name.localeCompare(b.name,'nl'));
+}
+async function loadWishes(uid){
+    if(!supabase||session?.user?.id!==uid)return;
+    const local=readWishes(uid), guest=readWishes(null);
+    const response=await supabase.from('discovery_wishes').select('species_id,wish_type').eq('user_id',uid);
+    if(session?.user?.id!==uid)return;
+    if(response.error){
+        wishesSyncError=response.error.message;
+        wishes=cleanWishes({see:[...local.see,...guest.see],photo:[...local.photo,...guest.photo]});
+        wishOwner=uid;saveWishes(uid);render();
+        console.warn('Online zoeklijsten ophalen mislukt:',response.error.message);
+        return;
+    }
+    const remote=emptyWishes();
+    for(const row of response.data||[]){
+        if(WISH_TYPES.includes(row.wish_type))remote[row.wish_type].push(String(row.species_id));
+    }
+    let merged=cleanWishes({see:[...remote.see,...guest.see],photo:[...remote.photo,...guest.photo]});
+    const imports=[];
+    for(const type of WISH_TYPES){
+        for(const id of guest[type])if(!remote[type].includes(id))imports.push({user_id:uid,species_id:id,wish_type:type});
+    }
+    if(imports.length){
+        const {error}=await supabase.from('discovery_wishes').upsert(imports,{onConflict:'user_id,species_id,wish_type'});
+        if(session?.user?.id!==uid)return;
+        if(error){wishesSyncError=error.message;console.warn('Gastzoeklijsten overnemen mislukt:',error.message)}
+        else{wishesSyncError='';localStorage.removeItem(wishKey(null))}
+    }else wishesSyncError='';
+    wishes=merged;wishOwner=uid;saveWishes(uid);render();
+}
+async function toggleWish(type,id){
+    id=String(id);
+    if(!WISH_TYPES.includes(type)||!species.some(s=>String(s.id)===id))return;
+    const token=type+':'+id;
+    if(wishPending.has(token))return;
+    wishPending.add(token);
+    const uid=session?.user?.id||null;
+    const before=cleanWishes(wishes);
+    const selected=new Set(wishes[type]);
+    const adding=!selected.has(id);
+    if(adding)selected.add(id);else selected.delete(id);
+    wishes={...wishes,[type]:[...selected]};
+    saveWishes(uid);
+    const previousScroll=window.scrollY;
+    render();window.scrollTo(0,previousScroll);
+    try{
+        if(uid&&supabase){
+            const query=adding
+                ?supabase.from('discovery_wishes').upsert({user_id:uid,species_id:id,wish_type:type},{onConflict:'user_id,species_id,wish_type'})
+                :supabase.from('discovery_wishes').delete().eq('user_id',uid).eq('species_id',id).eq('wish_type',type);
+            const {error}=await query;
+            if(error)throw error;
+        }
+    }catch(e){
+        if((session?.user?.id||null)===uid){
+            wishes=before;saveWishes(uid);
+            notify('Zoeklijst aanpassen mislukt: '+e.message,'error');
+        }
+    }finally{wishPending.delete(token);const y=window.scrollY;render();window.scrollTo(0,y)}
+}
+
 let supabase=null,session=null,cloud=false,canEdit=true;
 
 let savedConfig=JSON.parse(localStorage.getItem('vogelboek-config')||'null');
@@ -212,8 +308,18 @@ async function initCloud(){
         supabase=createClient(config.url,config.key);
         const {data:{session:s}}=await supabase.auth.getSession();
         session=s;
+        wishOwner=session?.user?.id||null;
+        wishes=readWishes(wishOwner);
         if(location.hash.includes('access_token=')){history.replaceState(null,'','#'+(recovery?'instellingen':'dashboard'));page=recovery?'instellingen':'dashboard'}
-        supabase.auth.onAuthStateChange((_ev,s2)=>{if(_ev==='PASSWORD_RECOVERY'){recovery=true;page='instellingen'}const was=session?.user?.id;session=s2;if(s2&&s2.user.id!==was)setTimeout(()=>fetchCloud(),0);render()});
+        supabase.auth.onAuthStateChange((_ev,s2)=>{
+            if(_ev==='PASSWORD_RECOVERY'){recovery=true;page='instellingen'}
+            const was=session?.user?.id;
+            session=s2;
+            const uid=s2?.user?.id||null;
+            if(uid!==was){wishOwner=uid;wishes=readWishes(uid);wishesSyncError=''}
+            if(uid&&uid!==was)setTimeout(()=>fetchCloud(),0);
+            render();
+        });
         if(session)await fetchCloud();
     }catch(e){message='Online opslag is nu niet bereikbaar; je gegevens blijven op dit apparaat. ('+e.message+')';msgType='error'}
     render();
@@ -256,6 +362,7 @@ async function fetchCloud(){
         render();
         for(const id of heal)supabase.from('observations').update({photo_path:null}).eq('user_id',uid).eq('species_id',id).then(()=>{},()=>{});
         await syncPending();
+        await loadWishes(uid);
     }catch(e){notify('Online ophalen mislukt: '+e.message+'. Je gegevens blijven op dit apparaat.','error')}
 }
 
@@ -357,6 +464,7 @@ async function doLogout(){
     if(!confirm(t))return;
     try{await supabase.auth.signOut()}catch{}
     session=null;cloud=false;recovery=false;entries={};photoCache={};for(const k of Object.keys(posterCache))URL.revokeObjectURL(posterCache[k]);posterCache={};posterState={};
+    wishOwner=null;wishes=readWishes(null);wishesSyncError='';
     for(const k of Object.keys(localUrls)){URL.revokeObjectURL(localUrls[k]);delete localUrls[k]}
     await clearLocalPhotos();setMeta({owner:null});saveLocal();render();
 }
@@ -410,26 +518,34 @@ const tabs=[
 ];
 
 function nav(){return tabs.map(([k,icon,title])=>`<button data-page="${k}" class="${k===page?'active':''}" style="display:flex;align-items:center;gap:12px"><span style="display:inline-flex;width:20px;justify-content:center;align-items:center">${icon}</span><span>${title}</span></button>`).join('')}
-function header(title,sub){return `<div class="top"><div><div class="eyebrow">Mijn persoonlijke natuurdagboek</div><h1>${title}</h1>${sub?`<div class="muted">${sub}</div>`:''}</div></div>`}
+function header(title,sub){return `<div class="top"><div><div class="eyebrow">Mijn vogelboek</div><h1>${title}</h1>${sub?`<div class="muted">${sub}</div>`:''}</div></div>`}
 function stat(label,value){return `<div class="stat"><span>${label}</span><b>${value}</b></div>`}
 
 function dashboard(){
     const seen=countSeen(),photos=countPhoto();
     const recent=species.filter(s=>entries[s.id]?.seen).slice(-5);
     
-    return `<div class="top"><div><div class="eyebrow">Mijn persoonlijke natuurdagboek</div><h1>Welkom in je vogelboek</h1><div class="muted">Overzicht van al je waarnemingen en foto's.</div></div></div>
+    return `<div class="top"><div><div class="eyebrow">Mijn vogelboek</div><h1>Welkom in je vogelboek</h1><div class="muted">Overzicht van al je waarnemingen en foto's.</div></div></div>
 ${collagePanelHtml(species,entries)}
 <div class="stats">${stat('Soorten gezien',seen)}${stat("Met eigen foto",photos)}${stat('Nog zonder foto',seen-photos)}</div>
-<div class="layout"><section class="panel"><div class="panel-header"><h2>Jouw waarnemingen</h2><button class="link" data-page="vogels">Alle vogels →</button></div>${recent.length?recent.map(s=>rowitem(s)).join(''):'<div class="empty">Nog geen waarnemingen.</div>'}</section><section class="panel"><h2>Op zoek naar...</h2><p class="sectionlead">Je eigen ontdek-lijst: soorten die je nog wilt zien en gefotografeerde soorten die ontbreken.</p><button class="button" data-page="ontdekken">Bekijk je zoeklijst</button></section></div>`;
+<div class="layout"><section class="panel"><div class="panel-header"><h2>Jouw waarnemingen</h2><button class="link" data-page="vogels">Alle vogels →</button></div>${recent.length?recent.map(s=>rowitem(s)).join(''):'<div class="empty">Nog geen waarnemingen.</div>'}</section><section class="panel"><h2>Op zoek naar...</h2><p class="sectionlead">De vogels die jij graag wilt zien of mooi op de foto wilt zetten.</p>${wishPreview('Nog graag zien',activeWishlist('see'))}${wishPreview('Mooi fotograferen',activeWishlist('photo'))}<button class="button wishlist-dashboard-link" data-page="ontdekken">Ga naar ontdekken</button></section></div>`;
 }
 
-function rowitem(s, blur=false){
+function wishPreview(label, birds){
+    return `<div class="wish-preview"><div class="wish-preview-head"><strong>${esc(label)}</strong><span class="pill">${birds.length}</span></div>${birds.length?`<ul class="wish-preview-list">${birds.slice(0,4).map(s=>`<li><button class="wish-preview-link" data-edit="${esc(s.id)}">${esc(s.name)}</button></li>`).join('')}</ul>${birds.length>4?`<small class="muted">en nog ${birds.length-4} andere</small>`:''}`:'<p class="muted wish-preview-empty">Nog geen soorten gekozen.</p>'}</div>`;
+}
+function rowitem(s, blur=false, wishType=''){
     let e=entries[s.id],src=vsrc(s.id);
     let hwText = e?.date || e?.location ? `<br><span class="handwritten">${esc(e.date||'')} ${e.date&&e.location?',':''} ${esc(e.location||'')}</span>` : '';
     let thumb = src 
         ? `<img class="thumb ${blur?'wazig':''}" src="${esc(src)}" alt="${esc(s.name)}">`
         : `<div class="thumb ${blur?'wazig':''}" style="display:flex;align-items:center;justify-content:center;overflow:hidden">${birdSticker(s,28)}</div>`;
 
+    if(wishType&&WISH_TYPES.includes(wishType)){
+        const active=wishes[wishType].includes(String(s.id));
+        const label=active?'✓ Op mijn lijst':(wishType==='photo'?'＋ Fotowens':'＋ Wil ik zien');
+        return `<div class="rowitem wish-row">${thumb}<div class="wish-row-description"><b>${esc(s.name)}</b><br><span style="font-size:11px">${esc(s.group)} · ${esc(s.rarity)}</span>${hwText}</div><div class="wish-row-actions"><button type="button" class="wish-toggle ${active?'is-selected':''}" data-wish-type="${wishType}" data-wish-id="${esc(s.id)}" aria-pressed="${active}" title="${active?'Van zoeklijst verwijderen':'Toevoegen aan mijn zoeklijst'}">${label}</button><button type="button" class="link" data-edit="${esc(s.id)}">Details →</button></div></div>`;
+    }
     return `<div class="rowitem">${thumb}<div><b>${esc(s.name)}</b><br><span style="font-size:11px">${esc(s.group)} · ${esc(s.rarity)}</span>${hwText}</div><button class="link" data-edit="${esc(s.id)}">${canEdit?'Bewerk →':'Bekijk →'}</button></div>`;
 }
 
@@ -497,9 +613,27 @@ function fotos(){
 }
 
 function ontdekken(){
-    const missing=species.filter(s=>entries[s.id]?.seen&&!hasMedia(entries[s.id]));
+    // Geen slice(0,15): alle soorten blijven doorlopend op de pagina zichtbaar.
+    const missing=species.filter(needsGoodPhoto);
     const unseen=species.filter(s=>!entries[s.id]?.seen);
-    return `${header('Ontdekken','Welke vogel wordt jouw volgende?')}<div class="grid2" style="margin-top:20px;align-items:start"><section class="panel"><div class="panel-header"><h2>Wel gezien, geen foto</h2><span class="pill">${missing.length}</span></div>${missing.length?missing.slice(0,15).map(s=>rowitem(s)).join(''):'<p class="muted">Geen soorten zonder foto.</p>'}</section><section class="panel"><div class="panel-header"><h2>Nog te ontdekken</h2><span class="pill">${unseen.length}</span></div>${unseen.slice(0,15).map(s=>rowitem(s)).join('')}</section></div>`;
+    const photoWishes=activeWishlist('photo');
+    const seeWishes=activeWishlist('see');
+    return `${header('Ontdekken','Stel je eigen zoeklijsten samen: vogels die je nog wilt zien of mooi wilt fotograferen.')}
+      ${wishesSyncError?`<p class="notice error">Je zoeklijsten konden niet online worden gesynchroniseerd. De lokale kopie blijft op dit apparaat bewaard. Controleer of de aanvullende SQL is uitgevoerd.</p>`:''}
+      <div class="discovery-intro"><h2>Mijn zoeklijsten</h2><p class="sectionlead">Klik hieronder op ‘Wil ik zien’ of ‘Fotowens’ om een vogel te bewaren. Je kunt een soort ook weer van je lijst verwijderen.</p></div>
+      <div class="grid2 wishlists" style="align-items:start">
+        <section class="panel"><div class="panel-header"><h2>Wil ik nog zien</h2><span class="pill">${seeWishes.length}</span></div>
+        ${seeWishes.length?seeWishes.map(s=>rowitem(s,false,'see')).join(''):'<p class="muted">Nog geen vogels op deze zoeklijst. Voeg hieronder een soort toe.</p>'}</section>
+        <section class="panel"><div class="panel-header"><h2>Mooi op de foto zetten</h2><span class="pill">${photoWishes.length}</span></div>
+        ${photoWishes.length?photoWishes.map(s=>rowitem(s,false,'photo')).join(''):'<p class="muted">Nog geen fotowensen. Voeg hieronder een soort toe.</p>'}</section>
+      </div>
+      <div class="discovery-intro"><h2>Vogels voor je zoeklijsten</h2><p class="sectionlead">Alle soorten staan hieronder, zonder beperking tot de eerste 15. Vogels met alleen een bewijsfoto tellen ook mee als fotowens.</p></div>
+      <div class="grid2 discovery-candidates" style="align-items:start">
+        <section class="panel"><div class="panel-header"><h2>Wel gezien, nog geen mooie foto</h2><span class="pill">${missing.length}</span></div>
+        ${missing.length?missing.map(s=>rowitem(s,false,'photo')).join(''):'<p class="muted">Je hebt van alle geziene vogels al een mooie foto.</p>'}</section>
+        <section class="panel"><div class="panel-header"><h2>Nog te ontdekken</h2><span class="pill">${unseen.length}</span></div>
+        ${unseen.length?unseen.map(s=>rowitem(s,false,'see')).join(''):'<p class="muted">Je hebt alle soorten al gezien!</p>'}</section>
+      </div>`;
 }
 
 function progressBar(n,total){
@@ -574,6 +708,12 @@ window.addEventListener('hashchange',()=>{
 });
 
 document.addEventListener('click',async ev=>{let t=ev.target.closest('[data-page],[data-edit],[data-toggle],#close,#delete,#logout,#export,#dismiss');if(!t)return;if(t.dataset.page){const target=t.dataset.page;if(location.hash==='#'+target){page=target;modal=null;render();window.scrollTo(0,0)}else{location.hash=target}}else if(t.dataset.edit){modal=t.dataset.edit;render()}else if(t.dataset.toggle){const id=t.dataset.toggle;try{let wasSeen = entries[id]?.seen; if(wasSeen){await removeEntry(id)}else{await persist(id,{seen:true,date:'',location:''});}render();if(!wasSeen)celebrateSeen(id)}catch(e){notify(e.message,'error')}}else if(t.id==='close'){modal=null;render()}else if(t.id==='dismiss'){message='';render()}else if(t.id==='delete'){if(!confirm('Wil je deze waarneming verwijderen?'))return;try{await removeEntry(modal);modal=null;render()}catch(e){notify(e.message,'error')}}else if(t.id==='logout'){await doLogout()}else if(t.id==='export'){const payload=JSON.stringify({version:1,species,entries},null,2);const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([payload],{type:'application/json'}));a.download='mijn-vogelboek-backup.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),3000)}});
+document.addEventListener('click',ev=>{
+    const target=ev.target.closest('button[data-wish-type][data-wish-id]');
+    if(!target)return;
+    ev.preventDefault();
+    toggleWish(target.dataset.wishType,target.dataset.wishId);
+});
 document.addEventListener('input',e=>{if(e.target.id==='search'){let pos=e.target.selectionStart;term=e.target.value;render();const el=$('#search');el.focus();el.setSelectionRange(pos,pos)}});
 document.addEventListener('change',async e=>{if(e.target.id==='group'){group=e.target.value;render()}else if(e.target.id==='rarity'){rarity=e.target.value;render()}else if(e.target.id==='filter'){filter=e.target.value;render()}else if(e.target.id==='sort'){sortBy=e.target.value;render()}else if(e.target.id==='seen'){$('#obsfields').style.opacity=e.target.checked?'1':'.45'}});
 document.addEventListener('submit',async ev=>{if(ev.target.id==='obsform'){ev.preventDefault();const f=ev.target;if(busy)return;busy=true;try{let justSeen = false; if(!f.elements.seen.checked){await removeEntry(modal)}else{const old=entries[modal]||{}; if(!old.seen) justSeen=true; await persist(modal,{...old,seen:true,date:f.elements.date.value,location:f.elements.location.value,proofPhoto:f.elements.proofPhoto.checked,videoUrl:f.elements.videoUrl.value},f.elements.photo.files[0]);await refreshPhoto(modal)}const savedSpeciesId=modal;modal=null;notify(lastSyncError?('Opgeslagen op dit apparaat. Online opslaan lukte niet: '+lastSyncError):(session?'Waarneming opgeslagen en gesynchroniseerd.':'Waarneming opgeslagen op dit apparaat.'),lastSyncError?'error':'success'); if(justSeen) celebrateSeen(savedSpeciesId);}catch(e){notify('Opslaan mislukt: '+e.message,'error')}finally{busy=false}}else if(ev.target.id==='loginform'){ev.preventDefault();const f=ev.target;const email=f.elements.email.value,password=f.elements.password.value;try{const result=await supabase.auth.signInWithPassword({email,password});if(result.error)throw result.error;notify('Je bent ingelogd.','success')}catch(e){notify(e.message,'error')}}});
